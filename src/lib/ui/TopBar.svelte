@@ -36,8 +36,8 @@
       enterkeyhint="search"
       onkeydown={(event) => event.key === 'Enter' && onGoToSearch()}
     />
-    {#if app.searchText}
-      <output class="search-count" aria-live="polite">{app.filtered.length.toLocaleString()}</output>
+    {#if app.searchText && app.matchCount}
+      <output class="search-count" aria-live="polite">{app.matchCount.toLocaleString()}</output>
     {/if}
     {#if app.query}
       <button class="search-clear" type="button" onclick={() => (app.query = '')} aria-label="Clear search" title="Clear">

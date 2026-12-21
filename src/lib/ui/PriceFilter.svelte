@@ -1,7 +1,7 @@
 <script>
   import { PRICES } from '../constants.js';
 
-  /** Segmented price filter, bottom-left of the map. */
+  /** Segmented price filter, in the filters row at the bottom left of the map. */
   let { app } = $props();
 </script>
 
@@ -21,16 +21,13 @@
 <style>
   /* iOS segmented control: a glass track holding a white "thumb" capsule. */
   .price-controls {
-    position: absolute;
-    left: 12px;
-    bottom: max(12px, env(safe-area-inset-bottom));
+    pointer-events: auto;
     display: flex;
     gap: 2px;
     /* Height on the shell (buttons stretch inside) so the bar is the same 44px
        as the roadmap button across the row. */
     height: var(--control-h-sm);
     padding: 3px;
-    z-index: 9;
     border: 0;
     border-radius: var(--r-full);
     background: var(--glass);
@@ -56,7 +53,7 @@
   .price-controls button.active {
     color: var(--label);
     font-weight: var(--control-weight);
-    background: #fff;
+    background: var(--thumb);
     box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.04), 0 3px 8px rgba(0, 0, 0, 0.12);
   }
 

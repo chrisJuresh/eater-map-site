@@ -6,10 +6,12 @@
   import { geocodePlace } from '$lib/geocode.js';
   import { buildAppUrl, parseUrlState, serializeView } from '$lib/urlState.js';
   import { AppState } from '$lib/state.svelte.js';
+  import { watchTheme } from '$lib/theme.js';
   import MapView from '$lib/map/MapView.svelte';
   import TopBar from '$lib/ui/TopBar.svelte';
   import SearchResults from '$lib/ui/SearchResults.svelte';
   import ZoomControls from '$lib/ui/ZoomControls.svelte';
+  import OpenFilter from '$lib/ui/OpenFilter.svelte';
   import PriceFilter from '$lib/ui/PriceFilter.svelte';
   import LinesPopup from '$lib/ui/LinesPopup.svelte';
   import RoadmapMenu from '$lib/ui/RoadmapMenu.svelte';
@@ -42,6 +44,7 @@
   }
 
   onMount(() => {
+    const stopTheme = watchTheme((dark) => (app.dark = dark));
     const onConnectivityChange = () => (app.online = navigator.onLine);
     const onLayoutChange = (event) => (app.mobileLayout = event.matches);
     const onBeforeInstallPrompt = (event) => {
@@ -91,9 +94,18 @@
         .catch(() => {});
     }
 
+    // What is open changes with the clock. Phones freeze timers in the background, so
+    // coming back to the app checks it too.
+    const tick = () => (app.now = Date.now());
+    const clock = setInterval(tick, 30000);
+    document.addEventListener('visibilitychange', tick);
+
     load();
 
     return () => {
+      clearInterval(clock);
+      document.removeEventListener('visibilitychange', tick);
+      stopTheme();
       window.removeEventListener('online', onConnectivityChange);
       window.removeEventListener('offline', onConnectivityChange);
       mobileLayoutQuery?.removeEventListener('change', onLayoutChange);
@@ -211,7 +223,10 @@
     <TopBar {app} onGoToSearch={goToSearch} onInstall={install} />
     <SearchResults {app} onSelect={selectFromSearch} onGoToSearch={goToSearch} />
     <ZoomControls {app} onZoom={(d) => mapView?.zoomBy(d)} onLocate={() => mapView?.locate({ restart: true })} />
-    <PriceFilter {app} />
+    <div class="filters">
+      <PriceFilter {app} />
+      <OpenFilter {app} />
+    </div>
     <RoadmapMenu />
     <LinesPopup {app} />
 
@@ -241,13 +256,17 @@
     min-width: 0;
     height: 100%;
     overflow: hidden;
-    background: #d8dfd4;
+    background: var(--map-void);
   }
 
   /* Offline: undownloaded areas are transparent (no basemap background layer),
      revealing this "offline" watermark on the container behind the map canvas. */
   .map.offline {
     background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='150'%20height='96'%3E%3Ctext%20x='6'%20y='54'%20font-family='sans-serif'%20font-size='17'%20fill='%23aab0a6'%20transform='rotate(-18%206%2054)'%3Eoffline%3C/text%3E%3C/svg%3E");
+  }
+
+  :global(:root[data-theme='dark']) .map.offline {
+    background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='150'%20height='96'%3E%3Ctext%20x='6'%20y='54'%20font-family='sans-serif'%20font-size='17'%20fill='%23565a60'%20transform='rotate(-18%206%2054)'%3Eoffline%3C/text%3E%3C/svg%3E");
   }
 
   .state-pill {
@@ -269,6 +288,17 @@
 
   .state-pill.error {
     color: var(--red);
+  }
+
+  .filters {
+    position: absolute;
+    left: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    z-index: 11;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    pointer-events: none;
   }
 
   /* A 22px glass pill centred against the bottom control row (price / roadmap). */
@@ -306,6 +336,12 @@
 
     .map {
       height: 100dvh;
+    }
+
+    /* No room for a row of both: the opening filter goes above. */
+    .filters {
+      flex-direction: column-reverse;
+      align-items: flex-start;
     }
 
     /* No room beside the price filter — sit one gap above the bottom row. */

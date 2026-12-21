@@ -7,6 +7,7 @@
    *  On a phone (`docked`) it is one scrolling strip above the details sheet: a
    *  pane that size always covered dots you might be reaching for. */
   import { POPUP_EDGE_PAD, POPUP_GAP, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, clamp } from '../constants.js';
+  import { lineColorOnDark } from '../theme.js';
   import StationGlyph from './StationGlyph.svelte';
 
   let { app, docked: forced = undefined } = $props();
@@ -72,7 +73,7 @@
       <span class="lines">
         {#each station.lines as line}
           <span class="line-chip">
-            <span class="line-swatch" style={`background: ${line.color};`}></span>
+            <span class="line-swatch" style={`background: ${app.dark ? lineColorOnDark(line.color) : line.color};`}></span>
             {line.name}
           </span>
         {/each}
@@ -158,7 +159,7 @@
     position: absolute;
     left: 8px;
     right: 8px;
-    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) + 34px);
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) * 2 + 16px);
     z-index: 9;
     display: flex;
     align-items: center;
@@ -296,6 +297,6 @@
     width: 12px;
     height: 4px;
     border-radius: var(--r-full);
-    box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+    box-shadow: 0 0 0 0.5px var(--swatch-ring);
   }
 </style>

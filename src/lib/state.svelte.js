@@ -2,7 +2,9 @@
 // passed to components as a prop; components read/mutate it directly.
 
 import { SEARCH_LIMIT, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, STATION_DOCK_MIN_BAND } from './constants.js';
-import { filterRestaurants, rankSearchResults } from './data.js';
+import { closedRank, filterRestaurants, rankSearchResults } from './data.js';
+import { openingStatus } from './opening.js';
+import { isDark } from './theme.js';
 
 export class AppState {
   // Data. Raw: restaurants are never mutated, the canvas reads every one of them
@@ -17,8 +19,16 @@ export class AppState {
   query = $state('');
   priceFilter = $state('all');
   selected = $state.raw(null);
+  /** When you would be eating: 'now' (allowing for the journey), 'later' (at
+   *  `plannedAt`), or 'any' to leave opening hours out of it. */
+  when = $state('now');
+  plannedAt = $state(0);
+  /** Closed restaurants are faded, not removed, since the data can be wrong. */
+  hideClosed = $state(false);
+  now = $state(Date.now()); // ticks every half minute
 
   // Connectivity / environment
+  dark = $state(isDark());
   online = $state(true);
   isAndroid = false;
   isIos = false;
@@ -61,11 +71,42 @@ export class AppState {
 
   // Derived
   searchText = $derived(this.query.trim().toLowerCase());
-  filtered = $derived(filterRestaurants(this.restaurants, this.searchText, this.priceFilter));
+  // Your position to about 100 m: a live fix wanders constantly, and nobody's
+  // arrival time turns on it.
+  originKey = $derived(this.userLocation ? `${this.userLocation.lat.toFixed(3)},${this.userLocation.lon.toFixed(3)}` : '');
+  origin = $derived.by(() => {
+    if (!this.originKey) return null;
+    const [lat, lon] = this.originKey.split(',').map(Number);
+    return { lat, lon };
+  });
+  /** Restaurant → its opening status for the time and place in question. */
+  statuses = $derived.by(() => {
+    const moment = { now: this.now, at: this.when === 'later' ? this.plannedAt : null, from: this.origin };
+    const statuses = new Map(this.restaurants.map((r) => [r, openingStatus(r, moment)]));
+    if (this.when !== 'any') return statuses;
+    for (const [r, status] of statuses) if (status.faded && status.state !== 'gone' && status.state !== 'paused') statuses.set(r, { ...status, faded: false });
+    return statuses;
+  });
+  matching = $derived(filterRestaurants(this.restaurants, this.searchText, this.priceFilter));
+  /** What the map and the lists show. The selected restaurant always stays. */
+  filtered = $derived.by(() => {
+    if (!this.hideClosed) return this.matching;
+    const shown = this.matching.filter((r) => r === this.selected || !this.statuses.get(r)?.faded);
+    // The same restaurants as a minute ago should be the same array: a new one
+    // makes the map work out an open fan again.
+    const last = this.#lastFiltered;
+    if (last.length !== shown.length || last.some((r, i) => r !== shown[i])) this.#lastFiltered = shown;
+    return this.#lastFiltered;
+  });
+  #lastFiltered = [];
   searchResults = $derived(
-    this.searchText ? rankSearchResults(this.filtered, this.searchText).slice(0, SEARCH_LIMIT) : []
+    this.searchText
+      ? rankSearchResults(this.filtered, this.searchText, (r) => closedRank(this.statuses.get(r))).slice(0, SEARCH_LIMIT)
+      : []
   );
-  totalCount = $derived(this.stats?.restaurantCount || this.restaurants.length);
+  // Counts only ever count places you could go to.
+  totalCount = $derived(this.restaurants.filter((r) => !['gone', 'paused'].includes(this.statuses.get(r)?.state)).length);
+  matchCount = $derived(this.filtered.filter((r) => !this.statuses.get(r)?.faded).length);
   downloadPercent = $derived(
     this.downloadTotal ? Math.min(100, Math.round((this.downloadLoaded / this.downloadTotal) * 100)) : 0
   );

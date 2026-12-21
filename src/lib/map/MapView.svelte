@@ -42,6 +42,7 @@
   let homeViewApplied = false;
   let mapWasInteractedWith = false;
   let styleMode = ''; // 'online' | 'local'
+  let styleDark = false; // the theme the current style was built for
   let settleFrame = 0;
   let userMove = false; // is the camera moving in the user's hands, or under ours?
   let keepClear = false; // hold the selection clear of the chrome until the user moves the map
@@ -66,6 +67,7 @@
 
     const startOnline = app.online && Boolean(ONLINE_TILE_URL);
     styleMode = startOnline ? 'online' : 'local';
+    styleDark = app.dark;
     if (initialView) {
       // A shared/deep-linked view wins over the automatic home/location view.
       homeViewApplied = true;
@@ -73,7 +75,7 @@
     }
     map = new maplibregl.Map({
       container: mapEl,
-      style: startOnline ? buildOnlineStyle() : buildLocalStyle(),
+      style: startOnline ? buildOnlineStyle(app.dark) : buildLocalStyle(app.dark),
       center: initialView
         ? [initialView.lon, initialView.lat]
         : [(LONDON_BOUNDS.minLon + LONDON_BOUNDS.maxLon) / 2, (LONDON_BOUNDS.minLat + LONDON_BOUNDS.maxLat) / 2],
@@ -94,8 +96,10 @@
       host: mapEl,
       read: () => ({
         restaurants: app.filtered,
+        statuses: app.statuses,
         selected: app.selected,
         userLocation: app.userLocation,
+        dark: app.dark,
         // Docked, the stations no longer sit at the point they are measured from,
         // so that point gets a mark of its own.
         root: app.stationsDocked && !app.hoverLines ? app.linesPopup : null
@@ -211,9 +215,10 @@
     };
   });
 
-  // Redraw when the filtered set, selection, or user location changes.
+  // Redraw when the filtered set, what is open, selection, or user location changes.
   $effect(() => {
     app.filtered;
+    app.statuses;
     app.selected;
     app.userLocation;
     if (mapReady) {
@@ -253,18 +258,23 @@
     );
   });
 
-  // Swap basemap when connectivity changes (after initial mount).
+  // Swap basemap when connectivity or the theme changes (after initial mount).
   $effect(() => {
     const wantOnline = app.online && Boolean(ONLINE_TILE_URL);
     const wantMode = wantOnline ? 'online' : 'local';
-    if (!map || !styleMode || wantMode === styleMode) return;
+    const dark = app.dark;
+    if (!map || !styleMode || (wantMode === styleMode && dark === styleDark)) return;
+    const sameMode = wantMode === styleMode;
     styleMode = wantMode;
-    if (wantOnline) {
+    styleDark = dark;
+    if (sameMode) {
+      map.setStyle(wantOnline ? buildOnlineStyle(dark) : buildLocalStyle(dark));
+    } else if (wantOnline) {
       map.setMaxBounds(null);
       map.setMinZoom(MIN_ZOOM_ONLINE);
-      map.setStyle(buildOnlineStyle());
+      map.setStyle(buildOnlineStyle(dark));
     } else {
-      map.setStyle(buildLocalStyle());
+      map.setStyle(buildLocalStyle(dark));
       map.setMaxBounds(OFFLINE_MAX_BOUNDS);
       updateOfflineMinZoom();
     }
