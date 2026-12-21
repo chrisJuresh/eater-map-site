@@ -93,6 +93,7 @@
       host: mapEl,
       read: () => ({
         restaurants: app.filtered,
+        statuses: app.statuses,
         selected: app.selected,
         userLocation: app.userLocation,
         // Docked, the stations no longer sit at the point they are measured from,
@@ -208,9 +209,10 @@
     };
   });
 
-  // Redraw when the filtered set, selection, or user location changes.
+  // Redraw when the filtered set, what is open, selection, or user location changes.
   $effect(() => {
     app.filtered;
+    app.statuses;
     app.selected;
     app.userLocation;
     if (mapReady) {

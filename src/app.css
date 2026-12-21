@@ -17,6 +17,7 @@
   --blue-tint: rgba(0, 122, 255, 0.14);
   --red: #ff3b30;
   --green: #34c759;
+  --orange: #ff9500;
 
   /* ---- Materials ----
      Glass = translucent fill + blur/saturation behind it. Regular for chrome,
