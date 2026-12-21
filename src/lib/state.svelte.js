@@ -96,7 +96,11 @@ export class AppState {
 
   setRestaurants(restaurants, stats) {
     this.restaurants = restaurants;
-    this.byId = new Map(restaurants.map((r) => [r.id, r]));
+    // Aliases first, so a restaurant's own id always wins.
+    this.byId = new Map([
+      ...restaurants.flatMap((r) => (r.aliases || []).map((id) => [id, r])),
+      ...restaurants.map((r) => [r.id, r])
+    ]);
     this.stats = stats;
   }
 

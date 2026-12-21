@@ -2,7 +2,7 @@
 
 **Every restaurant from Eater's London map guides on one map — installable, searchable, and fully usable offline.**
 
-Eater publishes hundreds of excellent London restaurant guides, but each one is a separate article with its own small map. This project scrapes all of them, merges duplicate entries into one record per real restaurant, and serves the result as an offline-first Progressive Web App: **2,336 restaurants from 296 guides**, rendered over a self-hosted vector basemap with London's full rail network in official line colours. Install it on your phone and the entire map — tiles included — keeps working on the Tube.
+Eater publishes hundreds of excellent London restaurant guides, but each one is a separate article with its own small map. This project scrapes all of them, merges duplicate entries into one record per real restaurant, and serves the result as an offline-first Progressive Web App: **2,325 restaurants from 296 guides**, rendered over a self-hosted vector basemap with London's full rail network in official line colours. Install it on your phone and the entire map — tiles included — keeps working on the Tube.
 
 **Live app:** [eater.chrisj.uk](https://eater.chrisj.uk)
 
@@ -11,7 +11,7 @@ Eater publishes hundreds of excellent London restaurant guides, but each one is 
 ## Features
 
 - **Works completely offline.** A service worker precaches the app, the restaurant data, and a bundled Great Britain vector basemap (~76 MB of PMTiles, fonts, and sprites) with a byte-level progress bar. PMTiles are read via HTTP Range requests, which the Cache API can't serve natively — the service worker slices ranges out of the cached archives itself.
-- **One record per restaurant.** A precision-first dedupe pass merges 4,043 raw guide entries into 2,336 restaurants: normalised names, geographic clustering with a 200 m threshold calibrated against real geocoding splits vs. real chain branches, postcode-based union-find, and a token-subset recall pass. Details show every source guide and every distinct description; 665 restaurants carry write-ups from more than one guide.
+- **One record per restaurant.** A precision-first dedupe pass merges 4,043 raw guide entries into 2,325 restaurants: normalised names, geographic clustering with a 200 m threshold calibrated against real geocoding splits vs. real chain branches, postcode-based union-find, and a token-subset recall pass. Details show every source guide and every distinct description; 665 restaurants carry write-ups from more than one guide.
 - **London rail overlay.** The complete network — Tube, Overground, DLR, Elizabeth line, trams, cable car, and National Rail — built from OpenStreetMap and colour-coded by official TfL line and operator brand colours, with stations and a "which lines are these?" popup on hover or tap. Always visible, even at zooms where standard basemaps drop rail entirely.
 - **Canvas marker rendering.** All markers draw on a single canvas overlay, composited at a flat opacity so dense areas never darken into blobs, with the Eater 38 priced picks on top. Select one in a stack and its neighbours are pushed just far enough apart to press, easing back to their real positions as you zoom in.
 - **Search and navigate.** Full-text search across names, addresses, descriptions, and guide titles; place/address geocoding via Nominatim; price-tier filter; an in-view list sorted by price tier and distance from Charing Cross; Google Maps and Citymapper directions (with an Android app intent and Play Store fallback).

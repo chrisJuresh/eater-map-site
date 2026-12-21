@@ -52,6 +52,9 @@ const SUBSET_METERS = 60; // subset-name recall pass only merges within this tig
 // ---- name normalisation ------------------------------------------------------
 const stripAccents = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 
+/** One guide titles its entries "The Dua-approved one — Berenjak": keep the restaurant. */
+const dropTheme = (rawName) => String(rawName || '').replace(/^The\s.+?\sone\s+—\s+/i, '');
+
 /** The underlying restaurant name (drop "Dish @ / at Restaurant" framing).
  *  NB: no dash split — "Elliot's - Hackney" is Restaurant-then-Location, so a
  *  dash split wrongly makes the base "Hackney". */
@@ -283,8 +286,11 @@ function mergeCluster(cluster) {
     const value = firstNonEmpty(ordered, key);
     if (value) tips[key] = String(value).trim().replace(/^[a-z]/, (letter) => letter.toUpperCase());
   }
+  // Links shared before these entries were merged point at any of their ids.
+  const aliases = cluster.map((e) => e.id).filter((id) => id !== primary.id);
   return {
     id: primary.id,
+    ...(aliases.length ? { aliases } : {}),
     name,
     namePre: pre, // dish prefix — smaller/lighter
     nameCore: core, // simplest restaurant name — bold
@@ -314,7 +320,7 @@ if (!existsSync(IN)) {
   process.exit(1);
 }
 const payload = JSON.parse(readFileSync(IN, 'utf8'));
-const raw = (payload.restaurants || []).map((r) => ({ ...r, lat: Number(r.lat), lon: Number(r.lon) }));
+const raw = (payload.restaurants || []).map((r) => ({ ...r, name: dropTheme(r.name), lat: Number(r.lat), lon: Number(r.lon) }));
 
 // 1–2: base-name groups → geographic clusters.
 const byName = new Map();
