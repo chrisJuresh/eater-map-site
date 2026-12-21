@@ -19,7 +19,7 @@ const mercator = (lon, lat) => {
   return [(lon + 180) / 360, 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)];
 };
 
-function setup(restaurants, { zoom = 16 } = {}) {
+function setup(restaurants, { zoom = 16, statuses } = {}) {
   const view = { zoom, restaurants, selected: null };
   const map = {
     getZoom: () => view.zoom,
@@ -34,7 +34,7 @@ function setup(restaurants, { zoom = 16 } = {}) {
     map,
     canvas: {},
     host: {},
-    read: () => ({ restaurants: view.restaurants, selected: view.selected, userLocation: null })
+    read: () => ({ restaurants: view.restaurants, selected: view.selected, userLocation: null, statuses })
   });
   /** Run the animation: `frames` of 1/60s, or until it comes to rest. */
   const run = (frames = 400) => {
@@ -61,6 +61,23 @@ describe('tapping', () => {
     expect(renderer.activate({ x: 202, y: 200 }, { touch: true }).restaurant.id).toBe('a');
     expect(renderer.activate({ x: 255, y: 200 }, { touch: true }).restaurant.id).toBe('b');
     expect(renderer.activate({ x: 600, y: 600 }, { touch: true })).toEqual({ type: 'lines' });
+  });
+
+  it('prefers an open restaurant to a closed one in the same spot', () => {
+    const [open, shut] = [at('z-open'), at('a-shut', 2)];
+    const statuses = new Map([[shut, { state: 'shut', faded: true }]]);
+    const { renderer } = setup([shut, open], { statuses });
+    expect(renderer.hitTest({ x: 202, y: 200 }, true).id).toBe('z-open');
+  });
+
+  it('draws closed restaurants on their own layer, priced or not, unless raised', () => {
+    const [shut, priced, plain] = [at('a', 0, 0, { priceRange: '$$' }), at('b', 90, 0, { priceRange: '$' }), at('c', 180)];
+    const statuses = new Map([[shut, { state: 'paused', faded: true }]]);
+    const { renderer, select, placed } = setup([shut, priced, plain], { statuses });
+    const layer = (id) => renderer.layerOf(placed()[id]);
+    expect(['a', 'b', 'c'].map(layer)).toEqual(['closed', 'priced', 'regular']);
+    select(shut);
+    expect(layer('a')).toBe('raised');
   });
 
   it('presses a fanned dot where it is drawn, not where it came from', () => {
