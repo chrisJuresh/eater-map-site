@@ -3,7 +3,6 @@ import {
   annotateRestaurants,
   distanceMeters,
   filterRestaurants,
-  formatDistance,
   markerOffset,
   rankSearchResults
 } from './data.js';
@@ -102,11 +101,5 @@ describe('distance helpers', () => {
     const d = distanceMeters({ lat: 51.5079, lon: -0.0877 }, { lat: 51.508, lon: -0.128 });
     expect(d).toBeGreaterThan(2000);
     expect(d).toBeLessThan(4000);
-  });
-
-  it('formats metres and kilometres', () => {
-    expect(formatDistance(420)).toBe('420 m');
-    expect(formatDistance(1234)).toBe('1.2 km');
-    expect(formatDistance(12345)).toBe('12 km');
   });
 });

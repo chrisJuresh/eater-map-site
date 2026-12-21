@@ -14,11 +14,9 @@
   --fill-tertiary: rgba(118, 118, 128, 0.1);
 
   --blue: #007aff;
-  --blue-deep: #0062cc;
   --blue-tint: rgba(0, 122, 255, 0.14);
   --red: #ff3b30;
   --green: #34c759;
-  --grey: #8e8e93;
 
   /* ---- Materials ----
      Glass = translucent fill + blur/saturation behind it. Regular for chrome,

@@ -14,7 +14,7 @@
   const DEV = import.meta.env.DEV;
 
   const app = new AppState();
-  let mapView;
+  let mapView = $state();
   let scale = $state(1);
   let zoom = $state(10);
   let showMarkers = $state(true);

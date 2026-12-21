@@ -4,7 +4,7 @@
 The source scrape database is intentionally rich and audit-friendly, but it is
 too large for a small static hosting payload. This script creates a compact
 SQLite database with only the fields the website currently reads, then exports
-the matching JSON file consumed by the browser.
+the matching JSON file, which the build dedupes into the one the browser reads.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SOURCE_DB = REPO_ROOT / "data-pipeline" / "raw-downloads" / "01_maps" / "eater_maps.sqlite"
 DEFAULT_PUBLIC_DB = REPO_ROOT / "data" / "eater-map-public.sqlite"
-DEFAULT_PUBLIC_JSON = REPO_ROOT / "static" / "data" / "restaurants.json"
+DEFAULT_PUBLIC_JSON = REPO_ROOT / "data" / "restaurants.raw.json"
 
 
 SOURCE_QUERY = """
@@ -58,7 +58,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-db", type=Path, default=DEFAULT_SOURCE_DB, help="Rich scrape SQLite database to read.")
     parser.add_argument("--public-db", type=Path, default=DEFAULT_PUBLIC_DB, help="Minimal SQLite database to write.")
-    parser.add_argument("--json", type=Path, default=DEFAULT_PUBLIC_JSON, help="Website JSON payload to write.")
+    parser.add_argument("--json", type=Path, default=DEFAULT_PUBLIC_JSON, help="Raw restaurant JSON to write (the build dedupes it).")
     return parser.parse_args()
 
 
