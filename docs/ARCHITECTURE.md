@@ -31,6 +31,8 @@ src/
     state.svelte.js       AppState (runes class): data, filters, selection,
                           offline/install state, popups, in-view list
     data.js               load/annotate/filter restaurants (pure, tested)
+    opening.js            Will it be open when you get there? Hours, travel time,
+                          closures and the words for them (pure, tested)
     theme.js              Reads that choice for the canvas and the map; lightens
                           rail colours for a dark ground
     links.js              Google Maps / Citymapper (Android intent) / share URLs
@@ -56,6 +58,9 @@ src/
       SearchResults.svelte  Dropdown + "Go to place" geocode row
       ZoomControls.svelte   +/− capsule and locate (arrow, blue while tracking)
       PriceFilter.svelte    Segmented All/$/$$/$$$/$$$$
+      OpenFilter.svelte     "Open now" pill and menu: now / later / any time, and
+                            whether closed places are faded or hidden
+      StatusIcon.svelte     The closed / temporarily closed / shut icon in lists
       LinesPopup.svelte     Stations within a walk of the popup's root, each
                             with the lines that serve it
       RoadmapMenu.svelte    Planned-features menu (bottom right)
@@ -81,6 +86,21 @@ src/
   springs to its target. Change the target and let it travel; do not write a
   position straight to the screen. The dots are drawn on the map's own `render`
   event, so they move in the same frame as the streets under them.
+- **Closed restaurants**: the question is "will it be open when I get there, with
+  time to eat?", answered by `openingStatus` for the arrival time (now plus the
+  quicker of walking and public transport, by distance alone so it works offline).
+  Anything `faded` is drawn on its own layer at `CLOSED_LAYER_OPACITY` UNDER every
+  open dot, half as saturated; one that is gone for good is smaller and fainter
+  still, and one closed for now carries an amber `!` at every zoom where it is a
+  pixel or more. They stay tappable (an open dot wins a tie) because the data can be
+  wrong. Counts leave them out. Unknown hours are never faded.
+- **Status data**: `data/place-status.json`, from the private data repo, holds
+  closures, renames and hours by Eater entry id; `scripts/dedupe.mjs` joins it on
+  through `scripts/place-status.mjs`. Listed under every id of a merged restaurant, it survives a
+  change in the dedupe. A record marked `"by": "hand"` is never overwritten by
+  `data-pipeline/scripts/refresh-status.mjs`, which re-checks a few places a day
+  against Google. That script must never cost money: read its header before
+  touching its caps or its field mask.
 - **Rail overlay**: grey base of every track; National Rail (operator brand
   colours, taken slightly toward grey and white) below TfL lines (their own
   colours), each group over a white casing so crossings are cased off; station
@@ -279,7 +299,8 @@ src/
   and is verified — install fails rather than let a half-built shell take over.
   `eater-pack-<version>` (data, rail, basemap ≈ 85 MB) downloads in the
   background with byte progress (`precache-progress/done/error/idle` messages),
-  and only "promotes" — dropping the previous generation — once every entry
+  copying any file whose ETag has not changed from the previous generation, and
+  only "promotes" — dropping the previous generation — once every entry
   verifies, so an interrupted upgrade keeps the last known-good map.
   Navigations are **network-first** with a bounded wait (instant from cache when
   the device reports offline); hashed assets are cache-first. pmtiles Range

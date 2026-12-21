@@ -31,6 +31,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { bookingLinks } from './booking.mjs';
+import { indexStatus, placeFor, statusFields } from './place-status.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -38,6 +39,7 @@ const flag = (name, fallback) => {
   return i !== -1 && args[i + 1] ? args[i + 1] : fallback;
 };
 const IN = flag('--in', 'data/restaurants.raw.json');
+const STATUS = flag('--status', 'data/place-status.json');
 const OUT = flag('--out', 'static/data/restaurants.json');
 const write = args.includes('--write');
 
@@ -305,6 +307,7 @@ function mergeCluster(cluster) {
     websiteUrls,
     ...(bookings.length ? { bookings } : {}),
     ...tips,
+    ...statusFields(placeFor(placeStatus, cluster.map((e) => e.id))),
     googleMapsUrl: primary.googleMapsUrl || firstNonEmpty(cluster, 'googleMapsUrl'),
     entryUrl: primary.entryUrl,
     pageTitle: primary.pageTitle,
@@ -320,6 +323,8 @@ if (!existsSync(IN)) {
   process.exit(1);
 }
 const payload = JSON.parse(readFileSync(IN, 'utf8'));
+if (!existsSync(STATUS)) console.warn(`[dedupe] ${STATUS} not found: every restaurant will show as open, hours unknown`);
+const placeStatus = indexStatus(existsSync(STATUS) ? JSON.parse(readFileSync(STATUS, 'utf8')) : null);
 const raw = (payload.restaurants || []).map((r) => ({ ...r, name: dropTheme(r.name), lat: Number(r.lat), lon: Number(r.lon) }));
 
 // 1–2: base-name groups → geographic clusters.
@@ -383,6 +388,9 @@ const multiSource = merged.filter((r) => r.sources.length > 1).length;
 console.log(`raw entries:      ${raw.length}`);
 console.log(`deduped records:  ${merged.length}  (removed ${raw.length - merged.length})`);
 console.log(`multi-source:     ${multiSource} records merged from >1 guide  (+${subsetMerges} via subset pass)`);
+console.log(
+  `closed:           ${merged.filter((r) => r.closed === 'permanent').length} for good, ${merged.filter((r) => r.closed === 'temporary').length} for now; hours known for ${merged.filter((r) => r.hours).length}`
+);
 console.log(`bookable:         ${merged.filter((r) => r.bookings).length}  (${merged.filter((r) => r.bookings?.length > 1).length} with more than one booking link)`);
 const biggest = [...merged].sort((a, b) => b.sources.length - a.sources.length).slice(0, 10);
 console.log('\nlargest merges:');

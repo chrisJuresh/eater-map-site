@@ -29,6 +29,7 @@ import {
   ignoresSearch,
   isAllowedRuntimeCache,
   isCacheableResponse,
+  isUnchanged,
   keepVersions,
   navigationPlan,
   orderCachesForLookup,
@@ -111,6 +112,22 @@ async function fetchForCache(url) {
     throw new Error(`Refusing to cache ${url} (status ${response.status}, type ${response.headers.get('content-type')})`);
   }
   return response;
+}
+
+// The pack is ~85 MB, nearly all of it a map that most builds do not touch: carry
+// over what the last generation already has, so new opening hours cost a phone a few
+// MB and not the whole map again.
+async function carriedOver(url) {
+  try {
+    for (const key of orderCachesForLookup(await caches.keys(), version)) {
+      if (key === PACK_CACHE || !key.startsWith('eater-pack-')) continue;
+      const held = await (await caches.open(key)).match(url, { ignoreSearch: true });
+      if (held && isUnchanged(held, await fetch(url, { method: 'HEAD', cache: 'no-store' }))) return held;
+    }
+  } catch {
+    // Fall through to downloading it.
+  }
+  return null;
 }
 
 async function installShell() {
@@ -216,7 +233,7 @@ async function ensurePack() {
     const failed = [];
     for (const url of missing) {
       try {
-        const response = await fetchForCache(url);
+        const response = (await carriedOver(url)) ?? (await fetchForCache(url));
         // Stream a clone to Cache Storage while counting the other branch, so we
         // never hold a whole 63 MB archive as one Blob just to report progress.
         const counted = response.clone();
