@@ -421,7 +421,8 @@ export function collect(surfaces, document, view) {
     eachStyleRule(rules, view, (rule) => {
       const parts = splitSelectorList(rule.selectorText);
       const documentParts = parts.filter((part) => isDocumentSelector(part));
-      if (documentParts.length) {
+      // Matched against the page, so the other theme's tokens are not collected.
+      if (documentParts.some((part) => document.documentElement.matches(part) || document.body.matches(part))) {
         // A document-level rule contributes its custom properties and nothing
         // else — the rest of what it says is about being a page.
         for (let i = 0; i < rule.style.length; i += 1) {

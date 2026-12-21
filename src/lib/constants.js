@@ -157,8 +157,14 @@ export const ROADMAP_ITEMS = [
   'Expand to a larger database'
 ];
 
-/** Marker fill by price tier. */
-export function markerColor(priceRange) {
+/** Marker fill by price tier. In dark, the near-black tier turns near-white and the
+ *  others are a shade lighter, so all of them stand off the land. */
+export function markerColor(priceRange, dark = false) {
+  if (dark) {
+    if (priceRange === '$$') return '#3b88ee';
+    if (priceRange === '$$$') return '#9b6fe0';
+    if (priceRange === '$$$$') return '#e8e8ed';
+  }
   if (priceRange === '$') return '#2aa36b';
   if (priceRange === '$$') return '#2b7de9';
   if (priceRange === '$$$') return '#8c5bd4';

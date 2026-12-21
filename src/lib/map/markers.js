@@ -67,6 +67,25 @@ function metersPerPixel(lat, z) {
   return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** z;
 }
 
+/** The overlay's own inks. In dark the ring is the map's ground rather than white: it
+ *  still cuts each dot out of the one behind, without a thousand bright circles. */
+const INKS = {
+  light: {
+    ring: '#ffffff',
+    plate: '255, 255, 255',
+    leg: '60, 60, 67',
+    rootFill: '#ffffff',
+    rootStroke: 'rgba(60, 60, 67, 0.85)'
+  },
+  dark: {
+    ring: '#16181c',
+    plate: '92, 96, 106',
+    leg: '235, 235, 245',
+    rootFill: '#16181c',
+    rootStroke: 'rgba(235, 235, 245, 0.9)'
+  }
+};
+
 const RESTING = { x: 0, y: 0, open: 0, hidden: 0, active: 0 };
 
 export class MarkerRenderer {
@@ -75,7 +94,7 @@ export class MarkerRenderer {
    * @param {import('maplibre-gl').Map} opts.map
    * @param {HTMLCanvasElement} opts.canvas
    * @param {HTMLElement} opts.host - element whose size defines the viewport
-   * @param {() => {restaurants: any[], selected: any, userLocation: any, root?: any}} opts.read
+   * @param {() => {restaurants: any[], selected: any, userLocation: any, root?: any, dark?: boolean}} opts.read
    *   `root` is a tapped point on the rail network, pinned while its stations show
    * @param {(count: number) => void} [opts.onVisibleCount]
    */
@@ -95,6 +114,10 @@ export class MarkerRenderer {
     /** id → where a dot is on its way to and from (see RESTING). */
     this.motion = new Map();
     this.lastTick = 0;
+  }
+
+  get inks() {
+    return this.read().dark ? INKS.dark : INKS.light;
   }
 
   schedule() {
@@ -363,13 +386,14 @@ export class MarkerRenderer {
       ctx.moveTo(x + radius, y);
       ctx.arc(x, y, radius, 0, Math.PI * 2);
     }
-    ctx.fillStyle = `rgba(255, 255, 255, ${FAN_PLATE_OPACITY})`;
+    ctx.fillStyle = `rgba(${this.inks.plate}, ${FAN_PLATE_OPACITY})`;
     ctx.fill();
   }
 
   /** A line from each displaced dot back to where the restaurant really is. Fades
    *  out as the dot nears home, where it would only be a stub. */
   drawLegs(ctx, markers, radius) {
+    const { leg } = this.inks;
     ctx.save();
     ctx.lineCap = 'round';
     for (const { x, y, home, motion } of markers) {
@@ -379,12 +403,12 @@ export class MarkerRenderer {
       ctx.beginPath();
       ctx.moveTo(home.x, home.y);
       ctx.lineTo(x, y);
-      ctx.strokeStyle = 'rgba(60, 60, 67, 0.45)';
+      ctx.strokeStyle = `rgba(${leg}, 0.45)`;
       ctx.lineWidth = 1.25;
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(home.x, home.y, 2, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(60, 60, 67, 0.7)';
+      ctx.fillStyle = `rgba(${leg}, 0.7)`;
       ctx.fill();
     }
     ctx.restore();
@@ -394,10 +418,10 @@ export class MarkerRenderer {
   drawRoot(ctx, { x, y }) {
     ctx.beginPath();
     ctx.arc(x, y, 5, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = this.inks.rootFill;
     ctx.fill();
     ctx.lineWidth = 2.5;
-    ctx.strokeStyle = 'rgba(60, 60, 67, 0.85)';
+    ctx.strokeStyle = this.inks.rootStroke;
     ctx.stroke();
   }
 
@@ -411,7 +435,8 @@ export class MarkerRenderer {
   getSprite(priceRange, exactRadius) {
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const step = Math.round(exactRadius * 5);
-    const key = `${priceRange || 'none'}-${step}-${dpr}`;
+    const dark = Boolean(this.read().dark);
+    const key = `${dark ? 'dark' : 'light'}-${priceRange || 'none'}-${step}-${dpr}`;
     const cached = this.spriteCache.get(key);
     if (cached) return cached;
 
@@ -436,17 +461,17 @@ export class MarkerRenderer {
     }
     ctx.beginPath();
     ctx.arc(center, center, radius, 0, Math.PI * 2);
-    ctx.fillStyle = markerColor(priceRange);
+    ctx.fillStyle = markerColor(priceRange, dark);
     ctx.fill();
     ctx.shadowColor = 'transparent';
     ctx.lineWidth = look.stroke;
-    ctx.strokeStyle = '#ffffff';
+    ctx.strokeStyle = this.inks.ring;
     ctx.stroke();
 
     if (priceRange && look.label) {
       const fontSize = (priceRange.length >= 4 ? 0.7 : 0.8) * Math.min(radius, 12);
       ctx.globalAlpha = look.label;
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = dark && priceRange === '$$$$' ? '#1c1c1e' : '#ffffff';
       ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
