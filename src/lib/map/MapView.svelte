@@ -110,10 +110,12 @@
     });
 
     map.on('error', (event) => console.error('MapLibre error:', event.error?.message || event.error));
-    map.on('load', () => {
+    // Not 'load': that waits for every tile, and on a poor connection can wait until
+    // the map is next moved. The dots need none of them.
+    map.once('style.load', () => {
       mapReady = true;
       if (styleMode === 'local') updateOfflineMinZoom();
-      // A cached geolocation fix can arrive before 'load' (setLocationView is a
+      // A cached geolocation fix can arrive before this (setLocationView is a
       // no-op until mapReady) — apply it now instead of stranding the default view.
       if (app.userLocation && !homeViewApplied && !mapWasInteractedWith) setLocationView(app.userLocation);
       else applyFallbackHomeView();
