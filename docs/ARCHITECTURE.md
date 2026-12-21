@@ -74,7 +74,7 @@ src/
   a tier is a step every dot on the map takes at once, mid-pinch. Restaurants at
   one address are drawn slightly apart, by an offset that scales with the dot.
 - **Nothing snaps**: anything about a dot that differs from rest (pushed aside by a
-  fan, hidden under one, grown by selection) lives in `MarkerRenderer.motion` and
+  fan, grown by selection) lives in `MarkerRenderer.motion` and
   springs to its target. Change the target and let it travel; do not write a
   position straight to the screen. The dots are drawn on the map's own `render`
   event, so they move in the same frame as the streets under them.
@@ -200,14 +200,17 @@ src/
   selected dot stays exactly where it was tapped and its neighbours are pushed off it
   and each other until every pair is `FAN_GAP` apart, no further, each with a leg back
   to where it really is. Four rules make it behave:
-  1. *It is a function of the zoom*, worked out afresh on every frame of a pinch, not
-     when the pinch ends. As real positions spread, each dot needs less pushing, so
-     dots slide home by themselves and the fan is gone when nothing overlaps. Zoom
-     back to where you were and you get the same fan.
+  1. *It follows the zoom*, worked out on every frame of a pinch, not when the pinch
+     ends, and always carrying on from the frame before so that dots glide. As real
+     positions spread, each dot needs less pushing, so dots slide home by themselves
+     and the fan is gone when nothing overlaps.
   2. *Nothing shows underneath it.* A dot that a pushed one would land on joins the
-     fan. At `FAN_MAX` it is full, and whatever is still under it is hidden and cannot
-     be pressed until the fan closes or you zoom in. That happens for about one dot
-     in five at zoom 14, one in a hundred at 16, and none at 17.
+     fan. At `FAN_MAX` it is full, and whatever is still under it is moved out to its
+     edge (`makeRoom`), nudging along the dots already there. **No dot is ever hidden
+     or covered**, however big the pile. They stand closer together than fanned dots,
+     and have no legs, since a hundred would be a tangle. Tapping one opens a fan of its
+     own at its real spot, and the map slides to keep it by your finger, as far
+     as that fan fits on screen.
   3. *Choosing another dot in it changes nothing but the highlight.* Only once the
      zoom changes can the chosen dot, if it has parted from the first, take over as
      the one that stays put.

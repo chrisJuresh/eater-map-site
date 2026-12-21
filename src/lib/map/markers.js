@@ -7,8 +7,7 @@
 // - selecting a marker in a stack fans the stack open (geometry in fan.js)
 //
 // Nothing here snaps. A dot's size follows the zoom continuously, and anything
-// that differs from its resting state (pushed aside by a fan, hidden under one,
-// grown by selection) is an entry in `motion` that eases towards its target.
+// that differs from its resting state (pushed aside by a fan, grown by selection) is an entry in `motion` that eases towards its target.
 
 import {
   FAN_EDGE_PAD,
@@ -67,7 +66,7 @@ function metersPerPixel(lat, z) {
   return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** z;
 }
 
-const RESTING = { x: 0, y: 0, open: 0, hidden: 0, active: 0 };
+const RESTING = { x: 0, y: 0, open: 0, active: 0 };
 
 export class MarkerRenderer {
   /**
@@ -88,7 +87,7 @@ export class MarkerRenderer {
     this.frame = 0;
     this.spriteCache = new Map();
     this.lastVisible = [];
-    /** The open fan: { anchor, members, covered }, or null. */
+    /** The open fan: { anchor, members, moved }, or null. */
     this.fan = null;
     this.fanInputs = null;
     this.settledZoom = 0; // zoom when the current selection was made
@@ -158,14 +157,14 @@ export class MarkerRenderer {
       const zoomed = Math.abs(zoom - this.settledZoom) > 0.1;
       const anchor = wasOpen.anchor;
       if (!zoomed || layoutFan(anchor, [anchor, selected], zoom, { wasOpen: true })) {
-        const layout = layoutFan(anchor, restaurants, zoom, { wasOpen: true, keepId: selected.id });
+        const layout = layoutFan(anchor, restaurants, zoom, { wasOpen: true, keepId: selected.id, from: wasOpen });
         if (layout) {
           this.fan = { anchor, ...layout };
           return;
         }
       }
     }
-    const layout = layoutFan(selected, restaurants, zoom, { wasOpen: Boolean(seat) });
+    const layout = layoutFan(selected, restaurants, zoom, { wasOpen: Boolean(seat), from: seat ? wasOpen : null });
     if (layout) this.fan = { anchor: selected, ...layout };
   }
 
@@ -174,7 +173,7 @@ export class MarkerRenderer {
   extentAt(restaurant, zoom) {
     const pad = SELECTED_MARKER_RADIUS + FAN_EDGE_PAD;
     const layout = layoutFan(restaurant, this.read().restaurants, zoom);
-    return fanExtent(layout?.members ?? [{ x: 0, y: 0 }], pad);
+    return fanExtent(layout ?? { members: [{ x: 0, y: 0 }] }, pad);
   }
 
   /** Screen box of the selected dot, with its fan if one is open; null if nothing
@@ -185,7 +184,7 @@ export class MarkerRenderer {
     const { selected } = this.read();
     if (!selected) return null;
     const origin = this.homePx(this.fan?.anchor ?? selected);
-    const extent = fanExtent(this.fan?.members ?? [{ x: 0, y: 0 }], SELECTED_MARKER_RADIUS + FAN_EDGE_PAD);
+    const extent = fanExtent(this.fan ?? { members: [{ x: 0, y: 0 }] }, SELECTED_MARKER_RADIUS + FAN_EDGE_PAD);
     return {
       left: origin.x + extent.left,
       right: origin.x + extent.right,
@@ -194,9 +193,18 @@ export class MarkerRenderer {
     };
   }
 
+  /** Where a dot that an open fan has moved aside is drawn, or null for any other.
+   *  Choosing it opens a fan of its own at its real spot, some way from there. */
+  movedAsidePx(restaurant) {
+    const dot = this.fan?.moved.find((m) => m.restaurant.id === restaurant.id);
+    if (!dot) return null;
+    const home = this.homePx(restaurant);
+    return { x: home.x + dot.x - dot.homeX, y: home.y + dot.y - dot.homeY };
+  }
+
   // ---- Motion -------------------------------------------------------------------
 
-  /** Where every displaced, hidden or selected dot should end up. */
+  /** Where every displaced or selected dot should end up. */
   motionTargets() {
     const targets = new Map();
     const { selected } = this.read();
@@ -204,7 +212,9 @@ export class MarkerRenderer {
       for (const m of this.fan.members) {
         targets.set(m.restaurant.id, { ...RESTING, x: m.x - m.homeX, y: m.y - m.homeY, open: 1 });
       }
-      for (const restaurant of this.fan.covered) targets.set(restaurant.id, { ...RESTING, hidden: 1 });
+      for (const m of this.fan.moved) {
+        targets.set(m.restaurant.id, { ...RESTING, x: m.x - m.homeX, y: m.y - m.homeY });
+      }
     }
     if (selected) targets.set(selected.id, { ...(targets.get(selected.id) ?? RESTING), active: 1 });
     return targets;
@@ -236,12 +246,12 @@ export class MarkerRenderer {
           dot.y += dot.vy * dt;
         }
       }
-      for (const key of ['open', 'hidden', 'active']) dot[key] += (target[key] - dot[key]) * fade;
+      for (const key of ['open', 'active']) dot[key] += (target[key] - dot[key]) * fade;
 
       const settled =
         Math.hypot(target.x - dot.x, target.y - dot.y) < 0.1 &&
         Math.hypot(dot.vx, dot.vy) < 2 &&
-        ['open', 'hidden', 'active'].every((key) => Math.abs(target[key] - dot[key]) < 0.01);
+        ['open', 'active'].every((key) => Math.abs(target[key] - dot[key]) < 0.01);
       if (!settled) moving = true;
       else if (targets.has(id)) Object.assign(dot, target, { vx: 0, vy: 0 });
       else this.motion.delete(id);
@@ -328,11 +338,9 @@ export class MarkerRenderer {
     layerCtx.clearRect(0, 0, width, height);
     const radius = markerRadius(z);
     for (const marker of [...regularMarkers, ...pricedMarkers]) {
-      const hidden = marker.motion?.hidden ?? 0;
-      layerCtx.globalAlpha = 1 - hidden;
-      this.drawMarker(layerCtx, marker, radius * (1 - 0.4 * hidden));
+      this.drawMarker(layerCtx, marker, radius);
     }
-    layerCtx.globalAlpha = 1;
+    this.drawPlate(ctx, raisedMarkers); // first, so it never dims a dot at its edge
     ctx.save();
     ctx.globalAlpha = MARKER_LAYER_OPACITY;
     ctx.drawImage(layerCanvas, 0, 0, width, height);
@@ -340,7 +348,6 @@ export class MarkerRenderer {
 
     this.drawUserLocation(ctx, userLocation, z);
     if (root) this.drawRoot(ctx, map.project([root.lng, root.lat]));
-    this.drawPlate(ctx, raisedMarkers);
     this.drawLegs(ctx, raisedMarkers, radius);
     raisedMarkers.sort((a, b) => a.motion.active - b.motion.active); // stable: still north to south
     for (const marker of raisedMarkers) {
@@ -492,15 +499,14 @@ export class MarkerRenderer {
 
   // ---- Interaction ------------------------------------------------------------
 
-  /** Non-mutating: the restaurant under a point (or null). A dot hidden under a
-   *  fan cannot be pressed, and a fanned one is pressed where it has moved to. */
+  /** Non-mutating: the restaurant under a point (or null). A dot a fan has moved
+   *  is pressed where it has moved to. */
   hitTest(point, touch = false) {
     if (!this.map) return null;
     const extra = touch ? TOUCH_HIT_EXTRA : HIT_EXTRA;
     const { selected } = this.read();
     const candidates = [];
-    for (const { restaurant, motion, x, y } of this.placeMarkers()) {
-      if (motion?.hidden > 0.5) continue;
+    for (const { restaurant, x, y } of this.placeMarkers()) {
       const distance = Math.hypot(point.x - x, point.y - y);
       const radius = restaurant.id === selected?.id ? 17 : 13;
       if (distance <= radius + extra) candidates.push({ restaurant, distance });

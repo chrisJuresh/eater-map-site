@@ -46,6 +46,7 @@
   let userMove = false; // is the camera moving in the user's hands, or under ours?
   let keepClear = false; // hold the selection clear of the chrome until the user moves the map
   let sliding = false; // …by a slide that is under way
+  let tappedAt = null; // where on screen the selected dot was, if a fan had moved it aside
   let popupFit = 0; // generation of the popups' placement decision
 
   onMount(() => {
@@ -142,6 +143,7 @@
       if (event.originalEvent) {
         mapWasInteractedWith = true;
         keepClear = false;
+        tappedAt = null;
       }
     });
     // The popup is rooted where the tap landed: on the restaurant if one was
@@ -153,6 +155,7 @@
       const action = renderer.activate(event.point, { touch: isTouch(event) });
       if (action?.type === 'select') {
         app.linesPopup = null;
+        tappedAt = renderer.movedAsidePx(action.restaurant);
         app.select(action.restaurant);
         revealSelection();
         return;
@@ -413,6 +416,9 @@
   // After a tap or a zoom button, slide the map just enough that the dot and its fan are clear of
   // everything floating over it: a fan that opens under the details sheet cannot
   // be used. Never zooms, and moves nothing that was already in the clear.
+  // A dot that a fan had moved aside goes back to its real spot when chosen, so the
+  // map slides the other way to meet it: it stays by the finger that chose it, as
+  // far as its new fan still fits on screen.
   // Two frames on, because the sheet has to be laid out before it can be measured.
   function revealSelection() {
     keepClear = true;
@@ -427,10 +433,13 @@
         const band = freeBand();
         const top = Math.max(band.top, app.topbarBottom);
         const bottom = band.bottom - (app.mapBandBottom ? 0 : BOTTOM_CONTROLS);
-        const slideY = slideInto(box.top, box.bottom, top, bottom);
+        const home = tappedAt && renderer.homePx(app.selected);
+        const meetX = home ? tappedAt.x - home.x : 0;
+        const meetY = home ? tappedAt.y - home.y : 0;
+        const slideY = meetY + slideInto(box.top + meetY, box.bottom + meetY, top, bottom);
         const besideControls = box.top + slideY < app.zoomControls.bottom;
         const right = besideControls ? Math.min(container.clientWidth, app.zoomControls.left) : container.clientWidth;
-        const slideX = slideInto(box.left, box.right, 0, right);
+        const slideX = meetX + slideInto(box.left + meetX, box.right + meetX, 0, right);
         if (Math.abs(slideX) < 1 && Math.abs(slideY) < 1) return;
         map.panBy([-slideX, -slideY], { duration: 320 });
         sliding = true; // after panBy: it ends any slide it replaces first
@@ -494,6 +503,7 @@
 
   export function zoomBy(delta) {
     if (!map) return;
+    tappedAt = null;
     // About the selected dot while it is in view, or else the middle of the map
     // you can see: the container's own centre is under the details sheet on a
     // phone, and zooming about it throws the dot you are looking at off the screen.
