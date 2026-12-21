@@ -61,10 +61,12 @@
     selected?.websiteUrls?.length ? selected.websiteUrls : selected?.websiteUrl ? [selected.websiteUrl] : []
   );
   const phones = $derived(selected?.phones?.length ? selected.phones : selected?.phone ? [selected.phone] : []);
+  // Named, not bare links: two restaurants in one hotel can share a dot.
+  const bookings = $derived(selected?.bookings || []);
   const guideCount = $derived(guideLinks.length);
 
   let sheetEl = $state(null);
-  let openPicker = $state(null); // 'eater' | 'website' | null
+  let openPicker = $state(null); // 'eater' | 'website' | 'book' | null
   const togglePicker = (which) => (openPicker = openPicker === which ? null : which);
   const prettyUrl = (u) => String(u || '').replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '');
 
@@ -184,7 +186,6 @@
     <div class="meta-row">
       {#if selected.priceRange}<span>{selected.priceRange}</span>{/if}
       {#if selected.openFor}<span>{selected.openFor}</span>{/if}
-      {#if selected.bookingProvider}<span>{selected.bookingProvider}</span>{/if}
     </div>
     <p class="address">{selected.address}</p>
 
@@ -233,6 +234,10 @@
           {#each websiteUrls as u (u)}
             <a href={u} target="_blank" rel="noreferrer" onclick={() => (openPicker = null)}>{prettyUrl(u)}</a>
           {/each}
+        {:else if openPicker === 'book'}
+          {#each bookings as b (b.url)}
+            <a href={b.url} target="_blank" rel="noreferrer" onclick={() => (openPicker = null)}>{b.name}</a>
+          {/each}
         {:else if openPicker === 'eater'}
           {#each guideLinks as l (l.entryUrl)}
             <a href={l.entryUrl} target="_blank" rel="noreferrer" onclick={() => (openPicker = null)}>{l.pageTitle}</a>
@@ -254,6 +259,31 @@
             ><span class="action-label-full">Google Maps</span><span class="action-label-short">Google</span></span
           >
         </a>
+      {/if}
+      {#if bookings.length === 1}
+        <a href={bookings[0].url} target="_blank" rel="noreferrer" aria-label={`Book a table at ${nameCore}`}>
+          <span class="action-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="19" height="19">
+              <rect x="4" y="5.4" width="16" height="14.6" rx="3" fill="none" stroke="currentColor" stroke-width="1.9" />
+              <path d="M4.4 10h15.2M8.4 3.2v4M15.6 3.2v4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+            </svg>
+          </span>
+          <span class="action-label">Book</span>
+        </a>
+      {:else if bookings.length > 1}
+        <button type="button" class="picker-toggle" class:open={openPicker === 'book'} onclick={() => togglePicker('book')}>
+          <span class="action-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="19" height="19">
+              <rect x="4" y="5.4" width="16" height="14.6" rx="3" fill="none" stroke="currentColor" stroke-width="1.9" />
+              <path d="M4.4 10h15.2M8.4 3.2v4M15.6 3.2v4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+            </svg>
+          </span>
+          <span class="action-label"
+            >Book<svg class="caret" viewBox="0 0 12 8" aria-hidden="true">
+              <path d="M1.5 2.1L6 6.1l4.5-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+            </svg></span
+          >
+        </button>
       {/if}
       {#if citymapperUrl}
         <a class="citymapper-action" href={citymapperUrl} aria-label={`Open mobile directions to ${nameCore} in Citymapper`}>
@@ -952,7 +982,7 @@
       display: flex;
       flex-wrap: nowrap;
       overflow-x: auto;
-      gap: 8px;
+      gap: 2px;
       margin: 4px 0 10px;
       padding: 0 2px 2px;
       background: transparent;
@@ -968,8 +998,13 @@
     .actions a,
     .actions .share-action,
     .actions .picker-toggle {
-      flex: 0 0 auto;
-      width: 64px;
+      /* Shrinks so that six actions fit a 375px phone; a caption wider than its
+         button spills evenly to both sides instead of pushing the disc over. */
+      flex: 1 1 0;
+      min-width: 54px;
+      max-width: 70px;
+      width: auto;
+      justify-content: center;
       font-size: 11px;
       white-space: nowrap;
     }
