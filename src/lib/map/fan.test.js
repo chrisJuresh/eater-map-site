@@ -1,6 +1,6 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FAN_CLEARANCE, FAN_GAP, FAN_MAX, FAN_MIN_ZOOM, FAN_OPEN_PX, markerRadius } from '../constants.js';
+import { FAN_CLEARANCE, FAN_GAP, FAN_MAX, FAN_MIN_ZOOM, FAN_OPEN_PX, FAN_RIM_GAP, markerRadius } from '../constants.js';
 import { layoutFan, stackOffset } from './fan.js';
 
 // Restaurants placed by px offset from Charing Cross, as they stand at zoom 16.
@@ -59,16 +59,18 @@ describe('layoutFan', () => {
     const data = [at('a', 0, 0), at('b', 10, 0), at('c', 55, 0), at('far', 200, 0)];
     const fan = layoutFan(data[0], data, 16);
     expect(ids(fan)).toEqual(['a', 'b', 'c']);
-    expect(fan.covered).toEqual([]);
+    expect(fan.moved).toEqual([]);
   });
 
-  it('caps a huge stack and reports what is left underneath', () => {
+  it('caps a huge stack and moves the rest out to its edge, every one in view', () => {
     const data = Array.from({ length: 40 }, (_, i) => at(`r${i}`, (i % 7) * 4, Math.floor(i / 7) * 4));
     const fan = layoutFan(data[0], data, 16);
     expect(fan.members).toHaveLength(FAN_MAX);
-    expect(fan.covered.length).toBeGreaterThan(0);
-    const shown = new Set(fan.members.map((m) => m.restaurant.id));
-    expect(fan.covered.some((r) => shown.has(r.id))).toBe(false);
+    expect(new Set([...fan.members, ...fan.moved].map((m) => m.restaurant.id)).size).toBe(40);
+    for (const dot of fan.moved) {
+      expect(Math.min(...fan.members.map((m) => Math.hypot(m.x - dot.x, m.y - dot.y)))).toBeGreaterThan(FAN_CLEARANCE - 0.1);
+    }
+    expect(tightest(fan.moved)).toBeGreaterThan(FAN_RIM_GAP * markerRadius(16) - 0.2);
   });
 
   it('always keeps a seat for the selected dot', () => {
@@ -108,28 +110,32 @@ describe('markerRadius', () => {
 // The real map, when the (private, git-ignored) data is on this machine.
 const DATA = 'static/data/restaurants.json';
 describe.skipIf(!existsSync(DATA))('layoutFan on the real data', () => {
-  it('never leaves a dot showing under a fan', async () => {
+  it('never covers a dot with a fan, or moves one onto another', async () => {
     const { annotateRestaurants } = await import('../data.js');
     const all = annotateRestaurants(JSON.parse(readFileSync(DATA, 'utf8')).restaurants);
     const world = all.map((r) => {
       const sin = Math.sin((r.lat * Math.PI) / 180);
       return [(r.lon + 180) / 360, 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)];
     });
-    for (const zoom of [14, 15.3, 16.5]) {
+    for (const zoom of [14, 14.4, 15.3, 16.5]) {
       const scale = 512 * 2 ** zoom;
       for (let a = 0; a < all.length; a += 9) {
         const fan = layoutFan(all[a], all, zoom);
         if (!fan) continue;
         expect(tightest(fan.members)).toBeGreaterThan(FAN_GAP - 3);
-        const accounted = new Set([...ids(fan), ...fan.covered.map((r) => r.id)]);
         const from = stackOffset(all[a], zoom);
+        const placed = new Map([...fan.members, ...fan.moved].map((m) => [m.restaurant.id, m]));
+        const gap = FAN_RIM_GAP * markerRadius(zoom) - 0.2;
         all.forEach((r, i) => {
-          if (accounted.has(r.id)) return;
           const offset = stackOffset(r, zoom);
           const x = (world[i][0] - world[a][0]) * scale + offset.x - from.x;
           const y = (world[i][1] - world[a][1]) * scale + offset.y - from.y;
-          const nearest = Math.min(...fan.members.map((m) => Math.hypot(m.x - x, m.y - y)));
-          if (nearest < FAN_CLEARANCE - 0.01) throw new Error(`${r.name} shows under the fan of ${all[a].name} at ${zoom}`);
+          if (Math.hypot(x, y) > 420) return;
+          const dot = placed.get(r.id) ?? { x, y };
+          if (fan.members.includes(dot)) return;
+          const to = (m) => Math.hypot(m.x - dot.x, m.y - dot.y);
+          if (Math.min(...fan.members.map(to)) < FAN_CLEARANCE - 0.1) throw new Error(`${r.name} is under the fan of ${all[a].name} at ${zoom}`);
+          if (fan.moved.some((m) => m !== dot && to(m) < gap)) throw new Error(`${r.name} is under a dot moved by ${all[a].name} at ${zoom}`);
         });
       }
     }

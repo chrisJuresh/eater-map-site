@@ -149,6 +149,9 @@ export const FAN_GAP = 40;
 export const FAN_CLEARANCE = 30;
 /** Most dots in one fan. From zoom 16 up almost no stack is bigger. */
 export const FAN_MAX = 14;
+/** What a full fan would cover is moved out to its edge instead. Those dots stand
+ *  at least this many dot radii apart: overlapping a little, but all in view. */
+export const FAN_RIM_GAP = 1.5;
 export const FAN_MARKER_RADIUS = 11.5;
 /** The pale plate behind an open fan: opacity, and radius around each dot. */
 export const FAN_PLATE_OPACITY = 0.6;
@@ -156,7 +159,7 @@ export const FAN_PLATE_RADIUS = 25;
 /** Spring that carries dots in and out: speed (rad/s) and damping (1 = no
  *  overshoot). Settles in about a quarter of a second. */
 export const FAN_SPRING = { speed: 22, damping: 0.8 };
-/** Rate (1/s) of the plain fades: size, plate, hidden dots. */
+/** Rate (1/s) of the plain fades: size and plate. */
 export const FAN_FADE_RATE = 16;
 /** Room kept between an open fan and whatever chrome is around it. */
 export const FAN_EDGE_PAD = 12;

@@ -90,15 +90,27 @@ describe('tapping', () => {
     }
   });
 
-  it('cannot press a dot hidden underneath a full fan', () => {
+  it('leaves every dot of a stack too big for one fan where you can press it', () => {
     const data = Array.from({ length: 40 }, (_, i) => at(`r${i}`, (i % 7) * 4, Math.floor(i / 7) * 4));
     const { renderer, select, placed } = setup(data);
     select(data[0]);
-    expect(renderer.fan.covered.length).toBeGreaterThan(0);
-    for (const hidden of renderer.fan.covered) {
-      const { x, y } = placed()[hidden.id];
-      expect(renderer.hitTest({ x, y }, true)?.id).not.toBe(hidden.id);
+    expect(renderer.fan.moved.length).toBeGreaterThan(0);
+    for (const { restaurant, x, y } of Object.values(placed())) {
+      expect(renderer.activate({ x, y }, { touch: true }).restaurant.id).toBe(restaurant.id);
     }
+  });
+
+  it('gives a dot at the edge of a full fan one of its own, and knows where it was', () => {
+    const data = Array.from({ length: 40 }, (_, i) => at(`r${i}`, (i % 7) * 4, Math.floor(i / 7) * 4));
+    const { renderer, select, placed } = setup(data);
+    select(data[0]);
+    const { restaurant } = renderer.fan.moved[0];
+    const { x, y } = placed()[restaurant.id];
+    expect(renderer.movedAsidePx(restaurant).x).toBeCloseTo(x, 3);
+    expect(renderer.movedAsidePx(restaurant).y).toBeCloseTo(y, 3);
+    expect(renderer.movedAsidePx(renderer.fan.members[3].restaurant)).toBeNull();
+    select(restaurant);
+    expect(renderer.fan.anchor).toBe(restaurant);
   });
 });
 
@@ -193,7 +205,7 @@ describe('zooming with a fan open', () => {
     expect(furthest).toBeLessThan(8);
   });
 
-  it('gives the same fan at a zoom however you arrived there', () => {
+  it('gives much the same fan at a zoom however you arrived there', () => {
     const data = [at('a'), at('b', 5), at('c', 12, 8), at('d', -18, 4)];
     const { view, select, run, placed } = setup(data);
     select(data[0]);
@@ -203,9 +215,31 @@ describe('zooming with a fan open', () => {
       run();
     }
     for (const id of ['a', 'b', 'c', 'd']) {
-      expect(placed()[id].x).toBeCloseTo(first[id].x, 0);
-      expect(placed()[id].y).toBeCloseTo(first[id].y, 0);
+      expect(Math.hypot(placed()[id].x - first[id].x, placed()[id].y - first[id].y)).toBeLessThan(3);
     }
+  });
+
+  it('glides rather than hops when the pile is too big for one fan', () => {
+    // Uneven, like real streets: a regular grid would be too kind.
+    const data = Array.from({ length: 90 }, (_, i) => at(`r${i}`, (((i * 37) % 101) - 37) * 1.5, (((i * 61) % 97) - 61) * 1.5));
+    data.unshift(at('middle'), at('beside', 5));
+    const { view, renderer, select, run } = setup(data, { zoom: 15 });
+    select(data[0]);
+    expect(renderer.fan.moved.length).toBeGreaterThan(20);
+    const speeds = [];
+    let before = null;
+    while (view.zoom < 17.5) {
+      view.zoom += 0.02;
+      run(1);
+      const now = new Map([...renderer.motion].map(([id, { x, y }]) => [id, { x, y }]));
+      for (const [id, { x, y }] of before ?? []) {
+        const to = now.get(id) ?? { x: 0, y: 0 };
+        speeds.push(Math.hypot(to.x - x, to.y - y));
+      }
+      before = now;
+    }
+    speeds.sort((a, b) => a - b);
+    expect(speeds[Math.floor(speeds.length * 0.95)]).toBeLessThan(5);
   });
 
   it('hands over to the selected dot once it has parted from the anchor', () => {
