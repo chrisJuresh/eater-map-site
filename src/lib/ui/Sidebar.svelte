@@ -628,8 +628,7 @@
     position: sticky;
     bottom: -28px;
     display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+    gap: 2px;
     margin: 18px -22px -28px;
     padding: 14px 22px max(18px, env(safe-area-inset-bottom));
     /* Ends on the panel's composited colour (0.93 white over the page grey) so
@@ -645,7 +644,13 @@
     justify-items: center;
     align-content: start;
     gap: 5px;
-    width: 76px; /* fits the longest caption ("Google Maps") on one line */
+    /* Shrinks so that every action stays on one row; a caption wider than its
+       button spills evenly to both sides instead of pushing the disc over. */
+    flex: 1 1 0;
+    min-width: 62px;
+    max-width: 82px;
+    justify-content: center;
+    white-space: nowrap;
     padding: 0;
     border: 0;
     background: transparent;
@@ -980,7 +985,6 @@
       order: 6;
       flex: 0 0 auto; /* keep full height — don't let the picker squish the buttons */
       display: flex;
-      flex-wrap: nowrap;
       overflow-x: auto;
       gap: 2px;
       margin: 4px 0 10px;
@@ -998,15 +1002,9 @@
     .actions a,
     .actions .share-action,
     .actions .picker-toggle {
-      /* Shrinks so that six actions fit a 375px phone; a caption wider than its
-         button spills evenly to both sides instead of pushing the disc over. */
-      flex: 1 1 0;
-      min-width: 54px;
+      min-width: 54px; /* six of them fit a 375px phone */
       max-width: 70px;
-      width: auto;
-      justify-content: center;
       font-size: 11px;
-      white-space: nowrap;
     }
 
     .action-icon {
