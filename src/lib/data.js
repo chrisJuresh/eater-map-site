@@ -7,7 +7,8 @@
 export function markerOffset(index, count) {
   if (count <= 1) return { x: 0, y: 0 };
   const ring = Math.floor(index / 8) + 1;
-  const angle = ((index % 8) / 8) * Math.PI * 2;
+  const inRing = Math.min(8, count - Math.floor(index / 8) * 8); // spread evenly: a pair sits opposite
+  const angle = ((index % 8) / inRing) * Math.PI * 2;
   const radius = Math.min(24, 6 + ring * 5);
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
 }

@@ -168,7 +168,7 @@
 
   {#if mounted}
     <div class="stage" bind:this={stages.search}><TopBar {app} onGoToSearch={() => {}} onInstall={() => {}} /></div>
-    <div class="stage" bind:this={stages.lines}><LinesPopup {app} /></div>
+    <div class="stage" bind:this={stages.lines}><LinesPopup {app} docked={false} /></div>
     <div class="stage" bind:this={stages.details}><Sidebar {app} onSelectFromList={() => {}} /></div>
   {/if}
 {/if}
