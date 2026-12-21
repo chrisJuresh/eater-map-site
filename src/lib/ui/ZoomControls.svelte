@@ -4,9 +4,24 @@
   import StationGlyph from './StationGlyph.svelte';
 
   let { app, onZoom, onLocate } = $props();
+
+  let el = $state(null);
+
+  // Report the corner this column takes, so a fan is not left open under it.
+  $effect(() => {
+    if (!el) return;
+    const measure = () => {
+      const box = el.getBoundingClientRect();
+      app.zoomControls = { left: box.left, bottom: box.bottom };
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    observer.observe(document.documentElement);
+    return () => observer.disconnect();
+  });
 </script>
 
-<div class="zoom-controls" aria-label="Zoom controls">
+<div class="zoom-controls" aria-label="Zoom controls" bind:this={el}>
   <!-- Zoom pair share one glass capsule split by a hairline, as on Apple Maps. -->
   <div class="zoom-pair">
     <button type="button" onclick={() => onZoom(1)} aria-label="Zoom in">

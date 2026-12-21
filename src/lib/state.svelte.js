@@ -1,12 +1,13 @@
 // Central app state (Svelte 5 runes class). One instance, created by the page,
 // passed to components as a prop; components read/mutate it directly.
 
-import { SEARCH_LIMIT } from './constants.js';
+import { SEARCH_LIMIT, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, STATION_DOCK_MIN_BAND } from './constants.js';
 import { filterRestaurants, rankSearchResults } from './data.js';
 
 export class AppState {
-  // Data
-  restaurants = $state([]);
+  // Data. Raw: restaurants are never mutated, the canvas reads every one of them
+  // on every frame, and it compares `selected` to them by identity.
+  restaurants = $state.raw([]);
   byId = new Map();
   stats = $state(null);
   loading = $state(true);
@@ -15,7 +16,7 @@ export class AppState {
   // Filters / selection
   query = $state('');
   priceFilter = $state('all');
-  selected = $state(null);
+  selected = $state.raw(null);
 
   // Connectivity / environment
   online = $state(true);
@@ -36,10 +37,10 @@ export class AppState {
 
   // Map-derived UI state
   visibleMarkerCount = $state(0);
-  inView = $state([]); // settled list of restaurants in the current viewport
+  inView = $state.raw([]); // settled list of restaurants in the current viewport
   // Stations-within-a-walk popup, in the order they win: the cursor's, the last
   // tap's, then the selected restaurant's. Payload:
-  // { lng, lat, title?, x, y, w, h, flipX, flipY, stations:[{name,minutes,lines}] }
+  // { lng, lat, title?, x, y, w, h, gapX, flipX, flipY, stations:[{name,minutes,lines}] }
   hoverLines = $state(null);
   linesPopup = $state(null);
   selectionLines = $state(null);
@@ -53,6 +54,8 @@ export class AppState {
   topbarBottom = $state(0);
   searchPanelBottom = $state(0);
   detailsSheetTop = $state(0);
+  /** Corner taken by the zoom/locate column: its left and bottom edges. */
+  zoomControls = $state.raw({ left: Infinity, bottom: 0 });
   /** Below the 820px breakpoint the chrome floats OVER the map. */
   mobileLayout = $state(false);
 
@@ -76,7 +79,20 @@ export class AppState {
   // a narrow gutter), so the whole container is free; mobile's is stacked over
   // it. A 0 bottom means nothing covers it: callers substitute the container.
   mapBandTop = $derived(this.mobileLayout ? this.searchPanelBottom || this.topbarBottom : 0);
-  mapBandBottom = $derived(this.mobileLayout ? this.detailsSheetTop : 0);
+  // On that layout the stations are a strip docked above the details sheet, not a
+  // pane beside the dot: there is no room on a phone for a pane that covers nothing
+  // you might want to press. Search results and a sheet open together leave too
+  // little map for the strip as well, so it waits until they do.
+  stationsDocked = $derived(
+    this.mobileLayout &&
+      Boolean(this.activeLines) &&
+      (!this.detailsSheetTop ||
+        this.detailsSheetTop - this.mapBandTop - STATION_DOCK_HEIGHT - STATION_DOCK_GAP >= STATION_DOCK_MIN_BAND)
+  );
+  mapBandBottom = $derived.by(() => {
+    if (!this.mobileLayout || !this.detailsSheetTop) return 0;
+    return this.detailsSheetTop - (this.stationsDocked ? STATION_DOCK_HEIGHT + STATION_DOCK_GAP : 0);
+  });
 
   setRestaurants(restaurants, stats) {
     this.restaurants = restaurants;

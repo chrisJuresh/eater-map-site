@@ -84,46 +84,64 @@ export const STATION_REACH_BANDS = [
 /** But always reach at least this far: a station on the doorstep should not
  *  hide one a few minutes on, only a genuinely long walk. */
 export const STATION_MINUTES_FLOOR = 9;
+/** Mobile: the stations sit in a strip docked above the details sheet, where they
+ *  cannot cover a dot. Fixed height, so the free band is known before it draws. */
+export const STATION_DOCK_HEIGHT = 54;
+export const STATION_DOCK_GAP = 8;
+/** No strip unless this much map is still free above it (search results open over
+ *  the sheet leave very little). */
+export const STATION_DOCK_MIN_BAND = 110;
 /** Keep the popup this far inside the free band's edges once measured. */
 export const POPUP_EDGE_PAD = 10;
+/** Gap between the popup and the dot (or fan) it belongs to. */
+export const POPUP_GAP = 14;
+/** Height of the bottom row of map controls, with its margin. */
+export const BOTTOM_CONTROLS = 60;
 
 // ---- Canvas markers ----------------------------------------------------------
 export const MARKER_PADDING = 48;
-export const MARKER_SPRITE_PADDING = 10;
 /** Flat opacity over the whole marker layer (the selected marker stays opaque).
  *  Composited as one layer, so a pile of dots is no darker than one. */
 export const MARKER_LAYER_OPACITY = 0.8;
-export const FULL_MARKER_ZOOM = 14;
-export const MID_MARKER_ZOOM = 12;
+/** Dot radius by zoom, interpolated between these stops so a dot grows and
+ *  shrinks with the pinch. It used to step at zoom 12 and 14, which snapped every
+ *  dot on the map to a new size mid-gesture. */
+export const MARKER_RADIUS_STOPS = [
+  [11, 3.6],
+  [13, 6.4],
+  [15, 10]
+];
+export const SELECTED_MARKER_RADIUS = 15;
 
-// ---- Spiderfy (fan-out of stacked markers) -----------------------------------
-// Tapping a stack of overlapping markers fans them out into big, spaced,
-// thumb-tappable targets joined by "legs" to a shared origin. Replaces the old
-// repeat-tap cycling. See docs/ARCHITECTURE.md.
-// ▼▼▼ Tapping a stacked restaurant fans it out only at/above this zoom. ▼▼▼
-// Lower it to fan out when more zoomed out; raise it to require a closer zoom.
-// This is the one number to change to tune when the spider appears.
-export const SPIDERFY_MIN_ZOOM = 14;
+// ---- Fan (opening a stack of overlapping markers) -----------------------------
+// Selecting a dot that overlaps others pushes its neighbours apart until each can
+// be pressed. See map/fan.js for how, and docs/ARCHITECTURE.md for why.
+// ▼▼▼ A stacked restaurant fans out only at/above this zoom. ▼▼▼
+export const FAN_MIN_ZOOM = 14;
 // ▲▲▲
-/** Markers whose drawn centres are within this many SCREEN px of the tapped one
- *  count as "overlapping" and join the fan (~2× the full marker radius). Being
- *  screen-space, it's zoom-aware: zoomed in, separated markers stop overlapping
- *  and no longer fan. Gathered non-transitively from the seed (no chaining). */
-export const SPIDER_OVERLAP_PX = 26;
-/** Centre-to-centre spacing of adjacent fanned dots on the ring (24px dot + a tiny gap). */
-export const SPIDER_GAP = 30;
-/** Opacity of non-selected fanned dots, so the opaque selected one stands out. */
-export const SPIDER_MEMBER_OPACITY = 0.72;
-/** Floor on the ring radius so a 2–3 stack doesn't collapse onto the anchor. */
-export const SPIDER_MIN_R = 28;
-/** Reasonable max fanned members; when more overlap, only the closest qualify. */
-export const SPIDER_MAX = 12;
-/** Expand duration (ms); 0 under prefers-reduced-motion. Collapse is instant. */
-export const SPIDER_MS = 190;
-/** Per-member start delay (fraction of progress) for a cascading bloom. */
-export const SPIDER_STAGGER = 0.03;
-/** Minimum gap from any viewport edge; the constellation is shifted inward to respect it. */
-export const SPIDER_EDGE_PAD = 16;
+/** An open fan survives this much further out, so pinching about the threshold
+ *  does not flap it open and shut. */
+export const FAN_ZOOM_HYSTERESIS = 0.25;
+/** Another dot's centre within this many px of the selected one opens a fan. */
+export const FAN_OPEN_PX = 26;
+/** Centre-to-centre spacing inside a fan. Taps go to the nearest dot, so this is
+ *  also the width of each dot's touch target. */
+export const FAN_GAP = 40;
+/** A dot this close to a fanned one would be sat on, so it joins the fan. */
+export const FAN_CLEARANCE = 30;
+/** Most dots in one fan. From zoom 16 up almost no stack is bigger. */
+export const FAN_MAX = 14;
+export const FAN_MARKER_RADIUS = 11.5;
+/** The pale plate behind an open fan: opacity, and radius around each dot. */
+export const FAN_PLATE_OPACITY = 0.6;
+export const FAN_PLATE_RADIUS = 25;
+/** Spring that carries dots in and out: speed (rad/s) and damping (1 = no
+ *  overshoot). Settles in about a quarter of a second. */
+export const FAN_SPRING = { speed: 22, damping: 0.8 };
+/** Rate (1/s) of the plain fades: size, plate, hidden dots. */
+export const FAN_FADE_RATE = 16;
+/** Room kept between an open fan and whatever chrome is around it. */
+export const FAN_EDGE_PAD = 12;
 
 export const PRICES = ['all', '$', '$$', '$$$', '$$$$'];
 
@@ -150,6 +168,18 @@ export function markerColor(priceRange) {
 
 export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
+}
+
+/** Dot radius at a zoom: straight lines between MARKER_RADIUS_STOPS. */
+export function markerRadius(zoom) {
+  const stops = MARKER_RADIUS_STOPS;
+  if (zoom <= stops[0][0]) return stops[0][1];
+  for (let i = 1; i < stops.length; i++) {
+    const [z0, r0] = stops[i - 1];
+    const [z1, r1] = stops[i];
+    if (zoom <= z1) return r0 + ((r1 - r0) * (zoom - z0)) / (z1 - z0);
+  }
+  return stops[stops.length - 1][1];
 }
 
 export function hasCoordinates(point) {

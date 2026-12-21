@@ -42,9 +42,11 @@ src/
                           layers; layer ordering
       markers.js          MarkerRenderer: canvas overlay — white-ringed dots
                           drawn north to south at a flat 0.8, priced on top,
-                          selected above all; sprite
-                          cache; activate() = tap → select / lines / spiderfy /
-                          zoom; spiderfy fans a stack onto an even ring
+                          selected above all; sprite cache; the motion of every
+                          dot that is not at rest; activate() = tap → select /
+                          lines
+      fan.js              Pure geometry: which overlapping dots open into a fan
+                          at a zoom, and where each one goes
       MapView.svelte      Map lifecycle, events, geolocation, camera API
     ui/
       TopBar.svelte       Search + offline/install chip
@@ -67,7 +69,15 @@ src/
   `MARKER_LAYER_OPACITY` (0.8), so the map shows through and overlaps never
   darken; the selected marker is outside that layer and stays opaque. Priced markers (the "38 Best London" set) are always above
   regular ones; a selected restaurant renders above everything.
-  Zoom detail tiers at 12/14; duplicate coordinates fan out into rings.
+  A dot's radius follows the zoom continuously (`MARKER_RADIUS_STOPS`), and its
+  ring, shadow and price label follow its radius: there are no detail tiers, since
+  a tier is a step every dot on the map takes at once, mid-pinch. Restaurants at
+  one address are drawn slightly apart, by an offset that scales with the dot.
+- **Nothing snaps**: anything about a dot that differs from rest (pushed aside by a
+  fan, hidden under one, grown by selection) lives in `MarkerRenderer.motion` and
+  springs to its target. Change the target and let it travel; do not write a
+  position straight to the screen. The dots are drawn on the map's own `render`
+  event, so they move in the same frame as the streets under them.
 - **Rail overlay**: grey base of every track; National Rail (operator brand
   colours, taken slightly toward grey and white) below TfL lines (their own
   colours), each group over a white casing so crossings are cased off; station
@@ -103,6 +113,16 @@ src/
   bounded to GB with a viewport-fit min zoom; online = Protomaps API (key is
   domain-restricted, safe in the bundle), unbounded, minZoom 2. Swap follows
   the browser's online/offline events.
+- **Stations, docked on a phone**: below the 820px breakpoint the stations are one
+  sideways-scrolling strip (`LinesPopup`'s `docked`, `app.stationsDocked`) on top of
+  the details sheet, or above the bottom controls when nothing is selected. A pane
+  beside the dot covered dots and fan legs you were reaching for, and on a phone
+  there is no side of the dot where it would not. The strip counts as chrome: it
+  shrinks the free band, and it is left out when search results and the sheet
+  together leave under `STATION_DOCK_MIN_BAND` of map. A tapped point on the rail
+  network gets a mark on the map, since the strip no longer points at it. The pane
+  described next is the desktop layout; there it opens beside the whole fan
+  (`gapX`), not beside the dot. What is listed is the same in both.
 - **Stations popup**: the popup answers "what can I get from here?" — every
   station within `WALK_MINUTES_MAX` on foot of a ROOT place, nearest first, each
   with its walk time and the lines that serve it. The root is the selected
@@ -167,22 +187,32 @@ src/
   middle), reading top to bottom as search results → restaurant → stations popup
   → details sheet. Horizontally it stays centred. The offset goes through
   `easeTo`/`flyTo`, not `jumpTo` — only the animated moves take an `offset`, and
-  a zero duration makes `easeTo` the instant one.
+  a zero duration makes `easeTo` the instant one. A restaurant whose stack will fan
+  out on landing is dropped lower, by the height of the fan above it (`extentAt`).
+  Tapping a dot, or zooming with the buttons, slides the map just far enough that
+  the dot and its fan are clear of the chrome (`revealSelection`); it never zooms,
+  and moves nothing already in the clear. The zoom buttons zoom about the selected
+  dot, or else the middle of the free band.
 - **Interaction**: clicking selects the nearest marker (never zooms). There is no Reset button: the locate control is the
   only camera reset, flying to the live location when there is one and re-fitting
-  the London home view when location is unavailable or denied. The spiderfy fan is **selection-driven**: while
-  a stacked restaurant is selected AND zoom ≥ 14, its stack fans onto one even
-  ring of thumb-sized targets (legs to the origin), following the map. A "stack"
-  is markers whose drawn centres OVERLAP on screen (within `SPIDER_OVERLAP_PX`),
-  gathered non-transitively from the seed (no chaining) and capped to the closest
-  `SPIDER_MAX` — being screen-space it's zoom-aware, so zooming in until markers
-  separate opens no fan. Tapping another leg switches selection and keeps the fan
-  (static against selection). It is NOT static against zoom: zooming in re-evaluates
-  an open fan and prunes legs that have separated from the anchor — plus any member
-  a filter change removed — while always keeping two members so it stays coherent:
-  the anchor and the selected leg (survivors re-lay onto a tighter ring, snapped
-  open in place; zooming out never adds any back). It collapses on
-  deselect, below zoom 14, or when ≤1 member remains stacked. Escape closes
+  the London home view when location is unavailable or denied. The fan is **selection-driven**:
+  selecting a dot that overlaps others at zoom ≥ `FAN_MIN_ZOOM` opens the stack. The
+  selected dot stays exactly where it was tapped and its neighbours are pushed off it
+  and each other until every pair is `FAN_GAP` apart, no further, each with a leg back
+  to where it really is. Four rules make it behave:
+  1. *It is a function of the zoom*, worked out afresh on every frame of a pinch, not
+     when the pinch ends. As real positions spread, each dot needs less pushing, so
+     dots slide home by themselves and the fan is gone when nothing overlaps. Zoom
+     back to where you were and you get the same fan.
+  2. *Nothing shows underneath it.* A dot that a pushed one would land on joins the
+     fan. At `FAN_MAX` it is full, and whatever is still under it is hidden and cannot
+     be pressed until the fan closes or you zoom in. That happens for about one dot
+     in five at zoom 14, one in a hundred at 16, and none at 17.
+  3. *Choosing another dot in it changes nothing but the highlight.* Only once the
+     zoom changes can the chosen dot, if it has parted from the first, take over as
+     the one that stays put.
+  4. *What you press is what you see*: hit testing uses the positions being drawn.
+  Escape closes
   help → popups → details (which collapses the fan).
 - **Deduped details**: each record is one restaurant merged from many Eater
   guides (`dedupe.mjs`). The title splits into `namePre`/`nameCore`/`namePost`:
