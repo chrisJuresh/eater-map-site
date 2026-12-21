@@ -70,7 +70,7 @@
   /* Open: the glass takes a system-blue tint rather than going solid. */
   .roadmap-menu > button.open {
     color: #fff;
-    background: var(--blue);
+    background: var(--blue-fill);
   }
 
   /* iOS context menu: thick glass, hairline-separated rows, 14px corners. */

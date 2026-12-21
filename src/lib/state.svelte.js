@@ -3,6 +3,7 @@
 
 import { SEARCH_LIMIT, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, STATION_DOCK_MIN_BAND } from './constants.js';
 import { filterRestaurants, rankSearchResults } from './data.js';
+import { isDark } from './theme.js';
 
 export class AppState {
   // Data. Raw: restaurants are never mutated, the canvas reads every one of them
@@ -19,6 +20,7 @@ export class AppState {
   selected = $state.raw(null);
 
   // Connectivity / environment
+  dark = $state(isDark());
   online = $state(true);
   isAndroid = false;
   isIos = false;

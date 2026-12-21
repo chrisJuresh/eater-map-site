@@ -9,7 +9,8 @@ mutate it directly.
 src/
   app.css                 Design tokens (iOS system palette + glass materials)
                           and global base
-  app.html                PWA meta / manifest / icons
+  app.html                PWA meta / manifest / icons; picks light or dark before
+                          the first paint
   service-worker.js       Offline lifecycle: verified shell install, background
                           map pack (streaming progress messages), HTTP-Range
                           slicing so .pmtiles reads work from cache
@@ -30,6 +31,8 @@ src/
     state.svelte.js       AppState (runes class): data, filters, selection,
                           offline/install state, popups, in-view list
     data.js               load/annotate/filter restaurants (pure, tested)
+    theme.js              Reads that choice for the canvas and the map; lightens
+                          rail colours for a dark ground
     links.js              Google Maps / Citymapper (Android intent) / share URLs
     geocode.js            Nominatim URL builder + fetch (GB, London-biased)
     urlState.js           ?r=<id> + #zoom/lat/lon parse/serialize
@@ -255,8 +258,20 @@ src/
   action bar drops the desktop scrim for `background: transparent`. Colour is the iOS light-appearance
   system palette (`--label*`, `--separator*`, `--fill-*`, `--blue` #007AFF);
   actions are blue, never filled ink. Type is SF Pro via `-apple-system` at iOS
-  sizes (17 body / 15 subhead / 13 footnote) with negative tracking. Deliberately
-  light-only: the basemap has no dark style, so dark chrome would fight it.
+  sizes (17 body / 15 subhead / 13 footnote) with negative tracking.
+- **Light and dark**: the theme follows the device; there is no switch in the app.
+  The inline script in `app.html` decides once, before the first paint, and writes
+  `data-theme` on `<html>`. CSS tokens, the map style (`darkFlavor`) and the marker
+  inks all follow that attribute, so chrome and map can never disagree. A component
+  never states a colour of its own: add a token with a value in both blocks of
+  `app.css`. The page used to be light-only, and Android browsers with a dark mode
+  for web pages then recoloured the panels and left the map (a canvas) bright. So the
+  page declares `color-scheme`, which stops them, and the script also probes for a
+  browser that darkens without setting `prefers-color-scheme`. Dark panes are
+  thicker than light ones, because white text has to hold over whatever is behind.
+  Rail colours keep their hue and are lightened only as far as they need
+  (`lineColorOnDark`); black lines turn white. Any new TfL line colour must be added
+  to `TFL_COLORS` in `style.js` (a test fails if one is missing).
 - **Entries list** (desktop idle panel): ordered `$$`, `$`, `$$$`, `$$$$`, then
   the unpriced rest — each group by distance from central London.
 - **Offline**: two versioned cache generations, two tiers.
