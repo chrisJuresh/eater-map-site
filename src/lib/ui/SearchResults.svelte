@@ -152,7 +152,7 @@
   }
 
   .results-panel button:hover {
-    background-color: rgba(120, 120, 128, 0.1);
+    background-color: var(--fill-tertiary);
   }
 
   .results-panel button:last-child {
@@ -262,7 +262,7 @@
       right: 0;
       min-height: 18%;
       border-radius: var(--r-full);
-      background: rgba(60, 60, 67, 0.35);
+      background: var(--scroll-thumb);
     }
   }
 </style>

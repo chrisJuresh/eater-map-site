@@ -482,14 +482,14 @@
     border: 0;
     border-radius: var(--r-full);
     /* The disc is the glyph's own fill: iOS tertiary-fill grey. */
-    color: rgba(118, 118, 128, 0.24);
+    color: var(--close-disc);
     background: transparent;
     cursor: pointer;
     line-height: 0;
   }
 
   .close-button:hover {
-    color: rgba(118, 118, 128, 0.38);
+    color: var(--close-disc-hover);
   }
 
   .eyebrow {
@@ -803,9 +803,9 @@
     gap: 2px;
     margin: 18px -22px -28px;
     padding: 14px 22px max(18px, env(safe-area-inset-bottom));
-    /* Ends on the panel's composited colour (0.93 white over the page grey) so
+    /* Ends on the panel's composited colour (--glass-sheet over --page) so
        the sticky bar leaves no band where the fade lands. */
-    background: linear-gradient(180deg, rgba(254, 254, 254, 0), #fefefe 26%);
+    background: linear-gradient(180deg, var(--panel-clear), var(--panel-solid) 26%);
   }
 
   /* Tinted disc + caption beneath — the Apple Maps place-card action button. */
@@ -849,12 +849,12 @@
   /* Directions is the primary action: filled system blue. */
   .actions .primary .action-icon {
     color: #fff;
-    background: var(--blue);
+    background: var(--blue-fill);
   }
 
   .actions .picker-toggle.open .action-icon {
     color: #fff;
-    background: var(--blue);
+    background: var(--blue-fill);
   }
 
   /* Caption sits on one line under the disc — the caret rides with the word,
@@ -1037,7 +1037,7 @@
       height: 5px;
       margin: 0 0 8px;
       border-radius: var(--r-full);
-      background: rgba(60, 60, 67, 0.22);
+      background: var(--grabber);
     }
 
     .close-button {
@@ -1133,7 +1133,7 @@
       right: 0;
       min-height: 18%;
       border-radius: var(--r-full);
-      background: rgba(60, 60, 67, 0.35);
+      background: var(--scroll-thumb);
     }
 
     .details-panel .picker-menu {

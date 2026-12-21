@@ -173,8 +173,14 @@ export const ROADMAP_ITEMS = [
   'Expand to a larger database'
 ];
 
-/** Marker fill by price tier. */
-export function markerColor(priceRange) {
+/** Marker fill by price tier. In dark, the near-black tier turns near-white and the
+ *  others are a shade lighter, so all of them stand off the land. */
+export function markerColor(priceRange, dark = false) {
+  if (dark) {
+    if (priceRange === '$$') return '#3b88ee';
+    if (priceRange === '$$$') return '#9b6fe0';
+    if (priceRange === '$$$$') return '#e8e8ed';
+  }
   if (priceRange === '$') return '#2aa36b';
   if (priceRange === '$$') return '#2b7de9';
   if (priceRange === '$$$') return '#8c5bd4';
@@ -183,8 +189,8 @@ export function markerColor(priceRange) {
 }
 
 /** The same colour half way to its own grey, for a restaurant that is closed. */
-export function closedColor(priceRange) {
-  const hex = markerColor(priceRange);
+export function closedColor(priceRange, dark = false) {
+  const hex = markerColor(priceRange, dark);
   const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   const grey = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
   return `rgb(${rgb.map((c) => Math.round((c + grey) / 2)).join(', ')})`;

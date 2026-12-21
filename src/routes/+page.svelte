@@ -6,6 +6,7 @@
   import { geocodePlace } from '$lib/geocode.js';
   import { buildAppUrl, parseUrlState, serializeView } from '$lib/urlState.js';
   import { AppState } from '$lib/state.svelte.js';
+  import { watchTheme } from '$lib/theme.js';
   import MapView from '$lib/map/MapView.svelte';
   import TopBar from '$lib/ui/TopBar.svelte';
   import SearchResults from '$lib/ui/SearchResults.svelte';
@@ -43,6 +44,7 @@
   }
 
   onMount(() => {
+    const stopTheme = watchTheme((dark) => (app.dark = dark));
     const onConnectivityChange = () => (app.online = navigator.onLine);
     const onLayoutChange = (event) => (app.mobileLayout = event.matches);
     const onBeforeInstallPrompt = (event) => {
@@ -103,6 +105,7 @@
     return () => {
       clearInterval(clock);
       document.removeEventListener('visibilitychange', tick);
+      stopTheme();
       window.removeEventListener('online', onConnectivityChange);
       window.removeEventListener('offline', onConnectivityChange);
       mobileLayoutQuery?.removeEventListener('change', onLayoutChange);
@@ -253,13 +256,17 @@
     min-width: 0;
     height: 100%;
     overflow: hidden;
-    background: #d8dfd4;
+    background: var(--map-void);
   }
 
   /* Offline: undownloaded areas are transparent (no basemap background layer),
      revealing this "offline" watermark on the container behind the map canvas. */
   .map.offline {
     background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='150'%20height='96'%3E%3Ctext%20x='6'%20y='54'%20font-family='sans-serif'%20font-size='17'%20fill='%23aab0a6'%20transform='rotate(-18%206%2054)'%3Eoffline%3C/text%3E%3C/svg%3E");
+  }
+
+  :global(:root[data-theme='dark']) .map.offline {
+    background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='150'%20height='96'%3E%3Ctext%20x='6'%20y='54'%20font-family='sans-serif'%20font-size='17'%20fill='%23565a60'%20transform='rotate(-18%206%2054)'%3Eoffline%3C/text%3E%3C/svg%3E");
   }
 
   .state-pill {

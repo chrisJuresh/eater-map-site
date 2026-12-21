@@ -169,7 +169,7 @@
 
   .segments button.active {
     font-weight: var(--control-weight);
-    background: #fff;
+    background: var(--thumb);
     box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.04), 0 3px 8px rgba(0, 0, 0, 0.12);
   }
 

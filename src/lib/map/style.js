@@ -1,10 +1,11 @@
 // MapLibre style construction: local (offline pmtiles) and online (Protomaps API)
-// basemaps in a calm light flavour (soft land, white roads, no POI icons), and
-// the colour-coded, white-cased rail overlay. All values are hand-tuned — see
+// basemaps in a calm flavour (soft land, white roads, no POI icons) with a dark
+// counterpart, and the colour-coded, cased rail overlay. All values are hand-tuned — see
 // docs/ARCHITECTURE.md before changing anything here.
 
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import { BASEMAP_HANDOFF_ZOOM, ONLINE_TILE_URL } from '../constants.js';
+import { lineColorOnDark, toHex, toRgb } from '../theme.js';
 
 function assetUrl(path) {
   const origin = typeof location !== 'undefined' ? location.origin : '';
@@ -13,6 +14,7 @@ function assetUrl(path) {
 
 // The land colour, which label halos match so text sits in the map.
 const LAND = '#f5f3ef';
+const DARK_LAND = '#23262b';
 
 const ATTRIBUTION =
   '<a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a> &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
@@ -82,8 +84,6 @@ const NR_COLORS = [
   '#FF5AA4', '#003DA5', '#0A493E', '#00A1DE', '#D70E35', '#FF8300', '#004354', '#189CD5',
   '#24398C', '#8CC63E', '#D70428', '#6E2C6B', '#1D1D1B', '#B7007C', '#2D2D6E'
 ];
-const toRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-const toHex = (rgb) => `#${rgb.map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('')}`;
 function softenNr(hex) {
   const rgb = toRgb(hex);
   const grey = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
@@ -91,6 +91,19 @@ function softenNr(hex) {
 }
 const OWN_COLOUR = ['coalesce', ['get', 'color'], '#666666'];
 const NR_COLOUR = ['match', ['get', 'color'], ...NR_COLORS.flatMap((hex) => [hex, softenNr(hex)]), OWN_COLOUR];
+// TfL's own colours, listed only because the dark map has to lighten some of them
+// (the black Northern line would vanish). style.test.js checks nothing is missing.
+const TFL_COLORS = [
+  '#e21836', '#95CDBA', '#000000', '#E32017', '#FFD300', '#00782A', '#B36305', '#A0A5A9', '#9B0056', '#F3A9BB',
+  '#003688', '#606667', '#84B817', '#5BA763', '#D22730', '#EF9600', '#6950A1', '#0098D4', '#2774AE', '#00A4A7',
+  '#893B67'
+];
+const onDark = (colors, soften = (hex) => hex) => [
+  'match',
+  ['get', 'color'],
+  ...colors.flatMap((hex) => [hex, lineColorOnDark(soften(hex))]),
+  OWN_COLOUR
+];
 
 const NR_FILTER = ['all', ['==', ['get', 'base'], false], ['==', ['get', 'tfl'], false]];
 const TFL_FILTER = ['all', ['==', ['get', 'base'], false], ['==', ['get', 'tfl'], true]];
@@ -102,10 +115,10 @@ const railLine = (id, filter, paint) => ({
   layout: { 'line-join': 'round', 'line-cap': 'round' },
   paint
 });
-const casing = (id, filter) =>
-  railLine(id, filter, { 'line-color': '#ffffff', 'line-width': CASING_WIDTH, 'line-offset': LINE_OFFSET, 'line-opacity': LINE_OPACITY });
+const casing = (id, filter, color) =>
+  railLine(id, filter, { 'line-color': color, 'line-width': CASING_WIDTH, 'line-offset': LINE_OFFSET, 'line-opacity': LINE_OPACITY });
 
-const RAIL_LAYERS = [
+const railLayers = (dark) => [
   // Every passenger track (grey) — complete coverage.
   railLine('rail-base', ['==', ['get', 'base'], true], {
     'line-color': '#8a8f9c',
@@ -114,10 +127,10 @@ const RAIL_LAYERS = [
   }),
   // National Rail (below TfL so Overground/Tube/Elizabeth stay on top), then
   // Tube / DLR / Overground / Elizabeth / Tram / Cable car, each over its casing.
-  casing('rail-nr-casing', NR_FILTER),
-  railLine('rail-nr', NR_FILTER, { 'line-color': NR_COLOUR, 'line-width': LINE_WIDTH, 'line-offset': LINE_OFFSET, 'line-opacity': LINE_OPACITY }),
-  casing('rail-tfl-casing', TFL_FILTER),
-  railLine('rail-tfl', TFL_FILTER, { 'line-color': OWN_COLOUR, 'line-width': LINE_WIDTH, 'line-offset': LINE_OFFSET, 'line-opacity': LINE_OPACITY })
+  casing('rail-nr-casing', NR_FILTER, dark ? '#16181c' : '#ffffff'),
+  railLine('rail-nr', NR_FILTER, { 'line-color': dark ? onDark(NR_COLORS, softenNr) : NR_COLOUR, 'line-width': LINE_WIDTH, 'line-offset': LINE_OFFSET, 'line-opacity': LINE_OPACITY }),
+  casing('rail-tfl-casing', TFL_FILTER, dark ? '#16181c' : '#ffffff'),
+  railLine('rail-tfl', TFL_FILTER, { 'line-color': dark ? onDark(TFL_COLORS) : OWN_COLOUR, 'line-width': LINE_WIDTH, 'line-offset': LINE_OFFSET, 'line-opacity': LINE_OPACITY })
 ];
 
 /**
@@ -139,7 +152,7 @@ export function setRailOpacityScale(map, scale) {
 }
 
 // Station dots (bundled), fading in from z10 so the zoomed-out network is lines.
-const STATION_DOT_LAYER = {
+const stationDotLayer = (dark) => ({
   id: STATION_LAYER,
   type: 'circle',
   source: 'tube',
@@ -147,14 +160,14 @@ const STATION_DOT_LAYER = {
   filter: ['==', ['get', 'station'], true],
   paint: {
     'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 1.6, 12, 2.4, 14, 3.4, 16, 4.4],
-    'circle-color': '#ffffff',
-    'circle-stroke-color': '#1c1c1e',
+    'circle-color': dark ? '#e5e5ea' : '#ffffff',
+    'circle-stroke-color': dark ? '#16181c' : '#1c1c1e',
     'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10, 0.8, 12, 1.1, 16, 1.6],
     'circle-opacity': ['interpolate', ['linear'], ['zoom'], 10, 0, 11, 1],
     'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 10, 0, 11, 1]
   }
-};
-const STATION_LABEL_LAYER = {
+});
+const stationLabelLayer = (dark) => ({
   id: 'rail-station-labels',
   type: 'symbol',
   source: 'tube',
@@ -168,11 +181,15 @@ const STATION_LABEL_LAYER = {
     'text-anchor': 'top',
     'text-optional': true
   },
-  paint: { 'text-color': '#3a3a3c', 'text-halo-color': LAND, 'text-halo-width': 1.6 }
-};
+  paint: {
+    'text-color': dark ? '#e5e5ea' : '#3a3a3c',
+    'text-halo-color': dark ? DARK_LAND : LAND,
+    'text-halo-width': 1.6
+  }
+});
 
 // ---- Basemap flavour -----------------------------------------------------------
-// Protomaps flavours are flat colour tables; this overrides `light`. Casing and
+// Protomaps flavours are flat colour tables; these override `light` and `dark`. Casing and
 // road keys are grouped so the table states intent ("all casings this colour")
 // rather than forty hexes.
 
@@ -188,7 +205,7 @@ const ROAD_KEYS = [
 ];
 const spread = (keys, value) => Object.fromEntries(keys.map((k) => [k, value]));
 
-function buildFlavor() {
+function lightFlavor() {
   const base = namedFlavor('light');
   return {
     ...base,
@@ -246,6 +263,74 @@ function buildFlavor() {
   };
 }
 
+// The same map at night: land just off the panels' grey, roads lighter than it and
+// stepping up with importance (white ones would glare), water and parks kept as hues.
+function darkFlavor() {
+  const base = namedFlavor('dark');
+  const minor = '#363a42';
+  const major = '#454a54';
+  const highway = '#555b67';
+  const label = '#b4b8c1';
+  return {
+    ...base,
+    background: DARK_LAND,
+    earth: DARK_LAND,
+    park_a: '#21352a',
+    park_b: '#243d2e',
+    wood_a: '#20332a',
+    wood_b: '#22392c',
+    scrub_a: '#223329',
+    scrub_b: '#24382c',
+    hospital: '#30282c',
+    industrial: '#272a2f',
+    school: '#2b2a2c',
+    pedestrian: '#2a2d33',
+    beach: '#35322a',
+    sand: '#35322a',
+    aerodrome: '#282a31',
+    runway: '#363942',
+    zoo: '#21352a',
+    military: '#282a2c',
+    glacier: '#3a3f47',
+    water: '#16303f',
+    buildings: '#2c3036',
+    railway: '#4a4e57',
+    boundaries: '#6b707b',
+    ...spread(CASING_KEYS, '#1b1d21'),
+    ...spread(TUNNEL_KEYS, '#2c2f35'),
+    ...spread(TUNNEL_KEYS.map((k) => `${k}_casing`), '#1f2125'),
+    ...spread(ROAD_KEYS, minor),
+    ...spread(['link', 'major', 'bridges_link', 'bridges_major'], major),
+    ...spread(['highway', 'bridges_highway'], highway),
+    roads_label_minor: '#a3a7b1',
+    roads_label_minor_halo: DARK_LAND,
+    roads_label_major: label,
+    roads_label_major_halo: DARK_LAND,
+    ocean_label: '#86b6d9',
+    subplace_label: label,
+    subplace_label_halo: DARK_LAND,
+    city_label: '#f2f2f7',
+    city_label_halo: DARK_LAND,
+    state_label: '#9599a3',
+    state_label_halo: DARK_LAND,
+    country_label: '#a9adb7',
+    address_label: '#9599a3',
+    address_label_halo: DARK_LAND,
+    landcover: {
+      ...base.landcover,
+      grassland: '#22342a',
+      farmland: '#25322b',
+      forest: '#20372a',
+      scrub: '#273229',
+      urban_area: '#292c32',
+      barren: '#312f2b',
+      glacier: '#3a3f47'
+    }
+  };
+}
+
+const buildFlavor = (dark) => (dark ? darkFlavor() : lightFlavor());
+
 // POI icons and road shields read as a second set of markers competing with the
 // restaurants, so they go.
 const DROPPED_LAYERS = /(^|_)(pois|roads_shields)$/;
@@ -253,16 +338,16 @@ const DROPPED_LAYERS = /(^|_)(pois|roads_shields)$/;
 // Stack bottom→top: basemap fills/lines -> rail lines -> station dots ->
 // basemap labels (place names, so they stay readable over the lines) ->
 // station labels.
-function composeTransit(baseLayers) {
+function composeTransit(baseLayers, dark) {
   const kept = baseLayers.filter((l) => !DROPPED_LAYERS.test(l.id));
   const symbols = kept.filter((l) => l.type === 'symbol');
   const nonSymbols = kept.filter((l) => l.type !== 'symbol');
-  return [...nonSymbols, ...RAIL_LAYERS, STATION_DOT_LAYER, ...symbols, STATION_LABEL_LAYER];
+  return [...nonSymbols, ...railLayers(dark), stationDotLayer(dark), ...symbols, stationLabelLayer(dark)];
 }
 
 /** Offline: bundled GB tiles (coarse country + detailed restaurant areas). */
-export function buildLocalStyle() {
-  const flavor = buildFlavor();
+export function buildLocalStyle(dark = false) {
+  const flavor = buildFlavor(dark);
   // Coarse whole-country tiles below the handoff zoom; detailed restaurant-area
   // tiles at/above it. Namespacing keeps the two layer sets' ids unique.
   const gbLayers = layers('gb', flavor, { lang: 'en' }).map((layer) => ({
@@ -293,13 +378,13 @@ export function buildLocalStyle() {
     },
     // Drop the opaque background layer so undownloaded voids stay transparent
     // and reveal the "offline" watermark on the map container behind the canvas.
-    layers: composeTransit([...gbLayers, ...detailLayers].filter((l) => !/(^|_)background$/.test(l.id)))
+    layers: composeTransit([...gbLayers, ...detailLayers].filter((l) => !/(^|_)background$/.test(l.id)), dark)
   };
 }
 
 /** Online: full global Protomaps (all cities, all labels, max zoom) via the API. */
-export function buildOnlineStyle() {
-  const flavor = buildFlavor();
+export function buildOnlineStyle(dark = false) {
+  const flavor = buildFlavor(dark);
   return {
     version: 8,
     glyphs: assetUrl('/basemap/fonts/{fontstack}/{range}.pbf'),
@@ -313,6 +398,6 @@ export function buildOnlineStyle() {
       },
       tube: TUBE_SOURCE
     },
-    layers: composeTransit(layers('world', flavor, { lang: 'en' }))
+    layers: composeTransit(layers('world', flavor, { lang: 'en' }), dark)
   };
 }
