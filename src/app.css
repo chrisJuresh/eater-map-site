@@ -18,6 +18,10 @@
   --red: #ff3b30;
   --green: #34c759;
   --orange: #ff9500;
+  /* The same three, dark enough to read as text. */
+  --green-text: #1f8a3b;
+  --orange-text: #b25900;
+  --red-text: #d70015;
 
   /* ---- Materials ----
      Glass = translucent fill + blur/saturation behind it. Regular for chrome,

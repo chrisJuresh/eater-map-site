@@ -10,6 +10,7 @@
   import TopBar from '$lib/ui/TopBar.svelte';
   import SearchResults from '$lib/ui/SearchResults.svelte';
   import ZoomControls from '$lib/ui/ZoomControls.svelte';
+  import OpenFilter from '$lib/ui/OpenFilter.svelte';
   import PriceFilter from '$lib/ui/PriceFilter.svelte';
   import LinesPopup from '$lib/ui/LinesPopup.svelte';
   import RoadmapMenu from '$lib/ui/RoadmapMenu.svelte';
@@ -91,9 +92,17 @@
         .catch(() => {});
     }
 
+    // What is open changes with the clock. Phones freeze timers in the background, so
+    // coming back to the app checks it too.
+    const tick = () => (app.now = Date.now());
+    const clock = setInterval(tick, 30000);
+    document.addEventListener('visibilitychange', tick);
+
     load();
 
     return () => {
+      clearInterval(clock);
+      document.removeEventListener('visibilitychange', tick);
       window.removeEventListener('online', onConnectivityChange);
       window.removeEventListener('offline', onConnectivityChange);
       mobileLayoutQuery?.removeEventListener('change', onLayoutChange);
@@ -211,7 +220,10 @@
     <TopBar {app} onGoToSearch={goToSearch} onInstall={install} />
     <SearchResults {app} onSelect={selectFromSearch} onGoToSearch={goToSearch} />
     <ZoomControls {app} onZoom={(d) => mapView?.zoomBy(d)} onLocate={() => mapView?.locate({ restart: true })} />
-    <PriceFilter {app} />
+    <div class="filters">
+      <PriceFilter {app} />
+      <OpenFilter {app} />
+    </div>
     <RoadmapMenu />
     <LinesPopup {app} />
 
@@ -271,6 +283,17 @@
     color: var(--red);
   }
 
+  .filters {
+    position: absolute;
+    left: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    z-index: 11;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    pointer-events: none;
+  }
+
   /* A 22px glass pill centred against the bottom control row (price / roadmap). */
   .attribution {
     position: absolute;
@@ -306,6 +329,12 @@
 
     .map {
       height: 100dvh;
+    }
+
+    /* No room for a row of both: the opening filter goes above. */
+    .filters {
+      flex-direction: column-reverse;
+      align-items: flex-start;
     }
 
     /* No room beside the price filter — sit one gap above the bottom row. */

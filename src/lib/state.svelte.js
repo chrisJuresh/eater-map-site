@@ -82,7 +82,7 @@ export class AppState {
     const moment = { now: this.now, at: this.when === 'later' ? this.plannedAt : null, from: this.origin };
     const statuses = new Map(this.restaurants.map((r) => [r, openingStatus(r, moment)]));
     if (this.when !== 'any') return statuses;
-    for (const [r, status] of statuses) if (!r.closed && status.faded) statuses.set(r, { ...status, faded: false });
+    for (const [r, status] of statuses) if (status.faded && status.state !== 'gone' && status.state !== 'paused') statuses.set(r, { ...status, faded: false });
     return statuses;
   });
   matching = $derived(filterRestaurants(this.restaurants, this.searchText, this.priceFilter));
@@ -103,7 +103,7 @@ export class AppState {
       : []
   );
   // Counts only ever count places you could go to.
-  totalCount = $derived(this.restaurants.filter((r) => !r.closed).length);
+  totalCount = $derived(this.restaurants.filter((r) => !['gone', 'paused'].includes(this.statuses.get(r)?.state)).length);
   matchCount = $derived(this.filtered.filter((r) => !this.statuses.get(r)?.faded).length);
   downloadPercent = $derived(
     this.downloadTotal ? Math.min(100, Math.round((this.downloadLoaded / this.downloadTotal) * 100)) : 0

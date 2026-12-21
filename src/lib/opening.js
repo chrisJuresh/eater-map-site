@@ -44,6 +44,7 @@ export function londonClock(ms) {
 
 /** The moment a London date and time ("2026-12-24T19:00") names. */
 export function londonTime(text) {
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(text)) return null;
   const wall = Date.parse(`${text}:00Z`);
   if (!Number.isFinite(wall)) return null;
   const { day, minute } = londonClock(wall);
@@ -113,7 +114,9 @@ function nextOpening(restaurant, day, minute) {
  *   `at` is a chosen arrival time; without one it is now plus the journey.
  */
 export function openingStatus(restaurant, { now, at = null, from = null }) {
-  if (restaurant.closed) return { state: restaurant.closed === 'temporary' ? 'paused' : 'gone', faded: true };
+  if (restaurant.closed === 'permanent') return { state: 'gone', faded: true };
+  // Shut for now, unless that is over by the time in question.
+  if (restaurant.closed && !(restaurant.closedUntil < isoDate(londonClock(at ?? now).day))) return { state: 'paused', faded: true, until: restaurant.closedUntil };
   if (!restaurant.hours) return { state: 'unknown', faded: false };
 
   let travel = 0;
@@ -146,11 +149,13 @@ export function clockText(minutes) {
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
 
+const dateText = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
 /** The one line the details sheet opens with: `lead` is bold, `rest` follows it. */
 export function statusText(status) {
   const { state } = status;
   if (state === 'gone') return { lead: 'Permanently closed', rest: '' };
-  if (state === 'paused') return { lead: 'Temporarily closed', rest: '' };
+  if (state === 'paused') return { lead: 'Temporarily closed', rest: status.until ? `until ${dateText(status.until)}` : '' };
   if (state === 'unknown') return { lead: 'Opening hours unknown', rest: '' };
   const away = status.travel ? `you’d arrive about ${clockText(status.minute)}` : '';
   if (state === 'late') return { lead: `Closes ${clockText(status.closes)}`, rest: away || 'too late to eat' };
@@ -167,6 +172,14 @@ export function statusText(status) {
   const allDay = status.closesIn >= DAY;
   if (!status.openAlready) return { lead: 'Open when you arrive', rest: allDay ? '' : `until ${clockText(status.closes)}` };
   return { lead: status.planned ? 'Open then' : 'Open', rest: allDay ? '24 hours' : `until ${clockText(status.closes)}` };
+}
+
+/** A chosen time, as briefly as it can be said: "19:30", "tomorrow 19:30", "Sat 13:00". */
+export function whenText(at, now) {
+  const { day, minute } = londonClock(at);
+  const ahead = day - londonClock(now).day;
+  const name = ahead === 0 ? '' : ahead === 1 ? 'tomorrow ' : ahead < 7 ? `${DAY_NAMES[weekday(day)].slice(0, 3)} ` : `${isoDate(day).slice(8)}/${isoDate(day).slice(5, 7)} `;
+  return `${name}${clockText(minute)}`;
 }
 
 /** The week from `now`, today first, with any special days in place. */

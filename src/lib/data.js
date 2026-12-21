@@ -35,12 +35,12 @@ export function annotateRestaurants(items) {
       lon: Number(item.lon),
       offsetX: offset.x,
       offsetY: offset.y,
-      searchText: [item.name, item.address, item.priceRange, item.openFor, item.bestFor, ...descriptionTexts, ...sourceTitles]
+      searchText: [item.name, item.nowCalled, item.address, item.priceRange, item.openFor, item.bestFor, ...descriptionTexts, ...sourceTitles]
         .filter(Boolean)
         .join(' ')
         .toLowerCase(),
       // Ranking only: which part of searchText a query hit.
-      nameText: String(item.name || '').toLowerCase(),
+      nameText: [item.name, item.nowCalled].filter(Boolean).join(' ').toLowerCase(),
       guideText: sourceTitles.filter(Boolean).join(' ').toLowerCase()
     };
   });
