@@ -30,6 +30,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { bookingLinks } from './booking.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -135,6 +136,9 @@ function mergeSamePostcode(clusters) {
   });
   return [...grouped.values()];
 }
+
+/** Eater's tips, which only the 38-best entries carry. */
+const TIPS = ['openFor', 'bestFor', 'mustTryDish', 'knowBeforeYouGo', 'outdoorSeating', 'additionalLocationNotes'];
 
 const priced = (r) => Boolean(r.priceRange);
 const cleanName = (r) => !/\s+@\s+|\s+at\s+/i.test(r.name || ''); // a standalone name
@@ -273,6 +277,12 @@ function mergeCluster(cluster) {
   // Distinct action targets — the UI shows a picker when there's more than one.
   const websiteUrls = uniqUrls(cluster.map((e) => e.websiteUrl));
   const phones = uniqVals(cluster.map((e) => e.phone));
+  const bookings = bookingLinks(ordered);
+  const tips = {};
+  for (const key of TIPS) {
+    const value = firstNonEmpty(ordered, key);
+    if (value) tips[key] = String(value).trim().replace(/^[a-z]/, (letter) => letter.toUpperCase());
+  }
   return {
     id: primary.id,
     name,
@@ -287,6 +297,8 @@ function mergeCluster(cluster) {
     phones,
     websiteUrl: websiteUrls[0] || '',
     websiteUrls,
+    ...(bookings.length ? { bookings } : {}),
+    ...tips,
     googleMapsUrl: primary.googleMapsUrl || firstNonEmpty(cluster, 'googleMapsUrl'),
     entryUrl: primary.entryUrl,
     pageTitle: primary.pageTitle,
@@ -365,6 +377,7 @@ const multiSource = merged.filter((r) => r.sources.length > 1).length;
 console.log(`raw entries:      ${raw.length}`);
 console.log(`deduped records:  ${merged.length}  (removed ${raw.length - merged.length})`);
 console.log(`multi-source:     ${multiSource} records merged from >1 guide  (+${subsetMerges} via subset pass)`);
+console.log(`bookable:         ${merged.filter((r) => r.bookings).length}  (${merged.filter((r) => r.bookings?.length > 1).length} with more than one booking link)`);
 const biggest = [...merged].sort((a, b) => b.sources.length - a.sources.length).slice(0, 10);
 console.log('\nlargest merges:');
 for (const r of biggest) {

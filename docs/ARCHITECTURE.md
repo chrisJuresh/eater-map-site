@@ -222,6 +222,10 @@ src/
   bounded scroll (custom mobile scrollbar). Differing website/Eater links become
   a picker; differing phones a list; the fullest address wins. Header shows the
   deduped restaurant count (`stats.restaurantCount`), not raw appearances.
+- **Booking links** (`scripts/booking.mjs`): Eater matches these loosely, so only
+  links whose venue name fits the restaurant are kept, and known dead or
+  wrong-branch ones are listed there. `bookings` holds one `{name, url}` per
+  distinct venue; the sheet shows a picker when a dot has more than one.
 - **Map chrome scale**: every floating control uses the `--control-*` tokens in
   `app.css` — `--control-h` (48px: search field, offline chip),
   `--control-h-sm` (44px, the iOS minimum target: zoom, price filter, roadmap)
