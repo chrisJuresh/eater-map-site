@@ -1,6 +1,8 @@
 <script>
   import { MOBILE_SEARCH_VISIBLE_RESULTS } from '../constants.js';
 
+  import StatusIcon from './StatusIcon.svelte';
+
   /** Dropdown of restaurant matches + a "go to place" footer row. */
   let { app, onSelect, onGoToSearch } = $props();
 
@@ -56,8 +58,12 @@
   <div class="results-shell" style={`--mobile-search-visible-results: ${MOBILE_SEARCH_VISIBLE_RESULTS};`}>
     <div class="results-panel" bind:this={panelEl} onscroll={measure}>
       {#each app.searchResults as result (result.id)}
-        <button type="button" onclick={() => onSelect(result)}>
+        {@const status = app.statuses.get(result)}
+        <button type="button" class:closed={status?.faded} onclick={() => onSelect(result)}>
           <!-- Leading glyph disc, as on every Apple Maps result row. -->
+          {#if status?.faded}
+            <span class="row-glyph"><StatusIcon {status} /></span>
+          {:else}
           <span class="row-glyph" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="15" height="15">
               <path
@@ -70,8 +76,9 @@
               <circle cx="12" cy="10" r="2.4" fill="currentColor" />
             </svg>
           </span>
+          {/if}
           <span class="row-text">
-            <strong>{result.name}</strong>
+            <strong>{result.name}{result.nowCalled ? ` (now ${result.nowCalled})` : ''}</strong>
             <span>{result.address}</span>
           </span>
         </button>
@@ -145,7 +152,7 @@
   }
 
   .results-panel button:hover {
-    background-color: rgba(120, 120, 128, 0.1);
+    background-color: var(--fill-tertiary);
   }
 
   .results-panel button:last-child {
@@ -184,6 +191,10 @@
     color: var(--label-secondary);
     font-size: 13px;
     line-height: 1.3;
+  }
+
+  .results-panel .closed strong {
+    color: var(--label-secondary);
   }
 
   .results-panel .place-row {
@@ -251,7 +262,7 @@
       right: 0;
       min-height: 18%;
       border-radius: var(--r-full);
-      background: rgba(60, 60, 67, 0.35);
+      background: var(--scroll-thumb);
     }
   }
 </style>

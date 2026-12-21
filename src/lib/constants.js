@@ -98,11 +98,29 @@ export const POPUP_GAP = 14;
 /** Height of the bottom row of map controls, with its margin. */
 export const BOTTOM_CONTROLS = 60;
 
+// ---- Opening hours -------------------------------------------------------------
+/** Arriving with less than this left before closing is arriving too late to eat. */
+export const LAST_ENTRY_MINUTES = 30;
+/** Arriving this long before it opens is near enough to count as open. */
+export const EARLY_ENTRY_MINUTES = 15;
+/** Public transport, door to door, from the distance alone: getting to a platform
+ *  and waiting, then ~17 km/h. 5 km comes to 28 minutes and 10 km to 45. */
+export const TRANSIT_BASE_MINUTES = 10;
+export const TRANSIT_MINUTES_PER_KM = 3.5;
+/** Further away than this and you are planning, not setting off: use the time now. */
+export const TRAVEL_IGNORE_MINUTES = 120;
+
 // ---- Canvas markers ----------------------------------------------------------
 export const MARKER_PADDING = 48;
 /** Flat opacity over the whole marker layer (the selected marker stays opaque).
  *  Composited as one layer, so a pile of dots is no darker than one. */
 export const MARKER_LAYER_OPACITY = 0.8;
+/** Restaurants you would find closed: their own layer, under every open one, at
+ *  this opacity and half their colour. */
+export const CLOSED_LAYER_OPACITY = 0.38;
+/** Shut for good is quieter still: fainter within that layer, and smaller. */
+export const GONE_OPACITY = 0.6;
+export const GONE_SCALE = 0.72;
 /** Dot radius by zoom, interpolated between these stops so a dot grows and
  *  shrinks with the pinch. It used to step at zoom 12 and 14, which snapped every
  *  dot on the map to a new size mid-gesture. */
@@ -131,6 +149,9 @@ export const FAN_GAP = 40;
 export const FAN_CLEARANCE = 30;
 /** Most dots in one fan. From zoom 16 up almost no stack is bigger. */
 export const FAN_MAX = 14;
+/** What a full fan would cover is moved out to its edge instead. Those dots stand
+ *  at least this many dot radii apart: overlapping a little, but all in view. */
+export const FAN_RIM_GAP = 1.5;
 export const FAN_MARKER_RADIUS = 11.5;
 /** The pale plate behind an open fan: opacity, and radius around each dot. */
 export const FAN_PLATE_OPACITY = 0.6;
@@ -138,7 +159,7 @@ export const FAN_PLATE_RADIUS = 25;
 /** Spring that carries dots in and out: speed (rad/s) and damping (1 = no
  *  overshoot). Settles in about a quarter of a second. */
 export const FAN_SPRING = { speed: 22, damping: 0.8 };
-/** Rate (1/s) of the plain fades: size, plate, hidden dots. */
+/** Rate (1/s) of the plain fades: size and plate. */
 export const FAN_FADE_RATE = 16;
 /** Room kept between an open fan and whatever chrome is around it. */
 export const FAN_EDGE_PAD = 12;
@@ -146,8 +167,6 @@ export const FAN_EDGE_PAD = 12;
 export const PRICES = ['all', '$', '$$', '$$$', '$$$$'];
 
 export const ROADMAP_ITEMS = [
-  'Remove closed restaurants',
-  'Add opening times',
   'Add rating information',
   'Add Google Maps cuisine categories',
   'Add Google Maps descriptions',
@@ -157,13 +176,27 @@ export const ROADMAP_ITEMS = [
   'Expand to a larger database'
 ];
 
-/** Marker fill by price tier. */
-export function markerColor(priceRange) {
+/** Marker fill by price tier. In dark, the near-black tier turns near-white and the
+ *  others are a shade lighter, so all of them stand off the land. */
+export function markerColor(priceRange, dark = false) {
+  if (dark) {
+    if (priceRange === '$$') return '#3b88ee';
+    if (priceRange === '$$$') return '#9b6fe0';
+    if (priceRange === '$$$$') return '#e8e8ed';
+  }
   if (priceRange === '$') return '#2aa36b';
   if (priceRange === '$$') return '#2b7de9';
   if (priceRange === '$$$') return '#8c5bd4';
   if (priceRange === '$$$$') return '#2c2c2e';
   return '#ef5a43';
+}
+
+/** The same colour half way to its own grey, for a restaurant that is closed. */
+export function closedColor(priceRange, dark = false) {
+  const hex = markerColor(priceRange, dark);
+  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const grey = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+  return `rgb(${rgb.map((c) => Math.round((c + grey) / 2)).join(', ')})`;
 }
 
 export function clamp(value, min, max) {

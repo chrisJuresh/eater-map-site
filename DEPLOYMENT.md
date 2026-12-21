@@ -23,7 +23,7 @@ Online tiles come from `https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=�
 
 The key's **CORS origins** (set in the Protomaps dashboard) must include the app's domains:
 
-- `https://*.chrisj.uk` — covers `eater.chrisj.uk` and `dev.eater.chrisj.uk`
+- `https://*.chrisj.uk` — covers `eater.chrisj.uk`, `dev.eater.chrisj.uk` and `eater.dev.chrisj.uk`
 - `http://localhost:5173` — for `pnpm dev` (and `http://localhost:4173` for `pnpm preview`)
 - `https://*.vercel.app` — optional, for Vercel preview deployments
 
@@ -52,6 +52,7 @@ Production deployment:
 - Root directory: repository root
 - Vercel URL: `https://eater-map-site.vercel.app`
 - Custom domain: `https://eater.chrisj.uk`
+- Development branch: `https://dev.eater.chrisj.uk` and `https://eater.dev.chrisj.uk` (both serve the latest `development` deployment, behind Vercel Authentication)
 
 GitHub is connected to Vercel, so pushes to `main` should create deployments automatically. Manual redeploy from the repository root:
 
@@ -59,19 +60,15 @@ GitHub is connected to Vercel, so pushes to `main` should create deployments aut
 pnpm dlx vercel@latest --prod --yes
 ```
 
-## Custom Domain
+## Custom Domains
 
-`eater.chrisj.uk` is added to the Vercel project. In Namecheap, open `chrisj.uk` -> Advanced DNS and keep one record for the subdomain:
+All three domains are added to the Vercel project: `eater.chrisj.uk` on Production, and the two development domains on Preview with the `development` branch. DNS for `chrisj.uk` is on Cloudflare (DNS -> Records), one record per subdomain, with the proxy off ("DNS only"):
 
-| Type | Host | Value | TTL |
-| --- | --- | --- | --- |
-| CNAME Record | `eater` | `d9bb154d7e9f83d9.vercel-dns-017.com.` | Automatic |
-
-The Vercel CLI also listed this fallback as valid:
-
-| Type | Host | Value | TTL |
-| --- | --- | --- | --- |
-| A Record | `eater` | `76.76.21.21` | Automatic |
+| Type | Name | Target | Proxy | TTL |
+| --- | --- | --- | --- | --- |
+| CNAME | `eater` | `d9bb154d7e9f83d9.vercel-dns-017.com` | DNS only | Auto |
+| CNAME | `dev.eater` | `d9bb154d7e9f83d9.vercel-dns-017.com` | DNS only | Auto |
+| CNAME | `eater.dev` | `d9bb154d7e9f83d9.vercel-dns-017.com` | DNS only | Auto |
 
 After saving, re-check with:
 

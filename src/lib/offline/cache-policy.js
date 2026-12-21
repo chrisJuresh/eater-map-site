@@ -173,6 +173,15 @@ export function navigationPlan({ online = true, hasCachedShell = false, timeoutM
   return { mode: 'race', timeoutMs };
 }
 
+/**
+ * Is a file we already hold the one the server has now? Decided on the ETag alone,
+ * which identifies the content; `W/` only says it was compressed on the way.
+ */
+export function isUnchanged(cached, current) {
+  const tag = (response) => (response?.headers?.get?.('etag') || '').replace(/^W\//, '');
+  return cached?.status === 200 && current?.status === 200 && tag(cached) !== '' && tag(cached) === tag(current);
+}
+
 export function isAllowedRuntimeCache(pathname) {
   if (RUNTIME_CACHEABLE_EXACT.has(pathname)) return true;
   return RUNTIME_CACHEABLE.some((prefix) => pathname.startsWith(prefix));

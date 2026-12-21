@@ -38,6 +38,9 @@
   /** For opening the page by hand. The Portfolio passes all of these. */
   const DEFAULTS = { restaurant: 'Bar Italia', offline: 'ready' };
 
+  // The cards are vendored in their light colours, whatever this machine is set to.
+  if (DEV) document.documentElement.dataset.theme = 'light';
+
   const app = new AppState();
 
   let mounted = $state(false);
