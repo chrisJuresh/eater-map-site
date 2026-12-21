@@ -19,7 +19,7 @@ Offline detail is capped at zoom 14 so `detail.pmtiles` stays under **GitHub's 1
 
 ### Protomaps API key
 
-Online tiles come from `https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=…`. The key is read from `VITE_PROTOMAPS_KEY` (with a domain-restricted key committed as a fallback in `src/routes/+page.svelte`). To rotate, set `VITE_PROTOMAPS_KEY` in `.env` (local) and in the Vercel project's Environment Variables.
+Online tiles come from `https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=…`. The key is read from `VITE_PROTOMAPS_KEY` (with a domain-restricted key committed as a fallback in `src/lib/constants.js`). To rotate, set `VITE_PROTOMAPS_KEY` in `.env` (local) and in the Vercel project's Environment Variables.
 
 The key's **CORS origins** (set in the Protomaps dashboard) must include the app's domains:
 
@@ -34,14 +34,14 @@ Note on iOS: Safari PWAs can evict Cache Storage under memory pressure; ~63 MB i
 The rich scrape database stays outside the hosted app. To rebuild the small public database and the JSON used by the website, run:
 
 ```powershell
-& "C:\Users\Chris\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" .\data-pipeline\scripts\build-public-data.py
+pnpm export:data
 ```
 
 Current generated sizes:
 
 - Source scrape DB: `113,598,464` bytes
 - Public DB: `4,833,280` bytes at `data/eater-map-public.sqlite`
-- Hosted JSON: `4,408,106` bytes at `static/data/restaurants.json`
+- Exported JSON: `4,408,106` bytes. This is the raw list; it belongs in the private data repo as `restaurants.json`, and the build fetches it into `data/restaurants.raw.json` and publishes only the deduplicated result.
 
 ## Vercel
 
@@ -56,7 +56,7 @@ Production deployment:
 GitHub is connected to Vercel, so pushes to `main` should create deployments automatically. Manual redeploy from the repository root:
 
 ```powershell
-& "C:\Users\Chris\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\pnpm.cmd" dlx vercel@latest --prod --yes
+pnpm dlx vercel@latest --prod --yes
 ```
 
 ## Custom Domain
@@ -76,5 +76,5 @@ The Vercel CLI also listed this fallback as valid:
 After saving, re-check with:
 
 ```powershell
-& "C:\Users\Chris\.cache\codex-runtimes\codex-primary-runtime\dependencies\bin\pnpm.cmd" dlx vercel@latest domains verify eater.chrisj.uk
+pnpm dlx vercel@latest domains verify eater.chrisj.uk
 ```

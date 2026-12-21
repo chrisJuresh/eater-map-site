@@ -24,18 +24,19 @@
 //      entry wins the primary display fields.
 //
 // Usage: node scripts/dedupe.mjs [--in FILE] [--out FILE] [--write]
-//   default in:  static/data/restaurants.raw.json
+//   default in:  data/restaurants.raw.json
 //   default out: static/data/restaurants.json
 //   without --write it is a dry run (report only, no file written)
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
   const i = args.indexOf(name);
   return i !== -1 && args[i + 1] ? args[i + 1] : fallback;
 };
-const IN = flag('--in', 'static/data/restaurants.raw.json');
+const IN = flag('--in', 'data/restaurants.raw.json');
 const OUT = flag('--out', 'static/data/restaurants.json');
 const write = args.includes('--write');
 
@@ -376,6 +377,7 @@ if (write) {
     restaurants: merged,
     stats: { ...(payload.stats || {}), entryCount: raw.length, restaurantCount: merged.length }
   };
+  mkdirSync(dirname(OUT), { recursive: true });
   writeFileSync(OUT, JSON.stringify(out));
   console.log(`\nwrote ${merged.length} records to ${OUT}`);
 } else {

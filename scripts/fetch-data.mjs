@@ -1,4 +1,4 @@
-// Fetch the private restaurant dataset into static/ before a build.
+// Fetch the private restaurant dataset before a build.
 //
 // The curated data lives in a SEPARATE PRIVATE repo so it stays out of this
 // public repo. On a fresh checkout (e.g. Vercel) the file is missing, so this
@@ -19,7 +19,9 @@ const REPO = 'eater-map-data';
 const BRANCH = 'main';
 const FILE = 'restaurants.json';
 // Raw curated data lands here; the build then dedupes it into restaurants.json.
-const OUT = 'static/data/restaurants.raw.json';
+// NOT under static/: everything there is published with the site and downloaded
+// into every visitor's offline cache, and this file is meant to be neither.
+const OUT = 'data/restaurants.raw.json';
 
 const force = process.argv.includes('--force');
 

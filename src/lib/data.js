@@ -79,12 +79,6 @@ export function distanceMeters(a, b) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-export function formatDistance(meters) {
-  if (!Number.isFinite(meters)) return '';
-  if (meters < 950) return `${Math.round(meters / 10) * 10} m`;
-  return `${(meters / 1000).toFixed(meters < 9500 ? 1 : 0)} km`;
-}
-
 export async function loadRestaurants(fetchFn = fetch) {
   const response = await fetchFn('/data/restaurants.json');
   if (!response.ok) throw new Error(`Data request failed with ${response.status}`);
