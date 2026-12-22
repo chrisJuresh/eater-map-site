@@ -5,7 +5,7 @@
 // - restaurants you would find closed on a fainter layer of their own, UNDER that
 //   one, at half their colour (see opening.js)
 // - the priced ("38 Best London") markers ON TOP of the regular ones
-// - the selected marker drawn above everything, larger
+// - the selected marker drawn above everything, larger, in a dark ring of its own
 // - selecting a marker in a stack fans the stack open (geometry in fan.js)
 //
 // Nothing here snaps. A dot's size follows the zoom continuously, and anything
@@ -14,9 +14,12 @@
 
 import {
   CLOSED_LAYER_OPACITY,
+  FAN_CLOSED_SCALE,
   FAN_EDGE_PAD,
   FAN_FADE_RATE,
+  FAN_GONE_SCALE,
   FAN_MARKER_RADIUS,
+  FAN_PAUSED_SCALE,
   FAN_PLATE_OPACITY,
   FAN_PLATE_RADIUS,
   FAN_SPRING,
@@ -25,6 +28,7 @@ import {
   MARKER_LAYER_OPACITY,
   MARKER_PADDING,
   SELECTED_MARKER_RADIUS,
+  SELECTED_RING,
   clamp,
   closedColor,
   hasCoordinates,
@@ -44,6 +48,16 @@ const OPEN = { state: 'open', faded: false };
 // much larger target than a mouse cursor.
 const HIT_EXTRA = 8;
 const TOUCH_HIT_EXTRA = 22;
+
+/** Size in a fan, as a share of an open restaurant's. */
+function fanScale({ state, faded }) {
+  if (state === 'gone') return FAN_GONE_SCALE;
+  if (state === 'paused') return FAN_PAUSED_SCALE;
+  return faded ? FAN_CLOSED_SCALE : 1;
+}
+
+/** Room around the selected dot's centre: the dot, its rings, and a margin. */
+const SELECTED_PAD = SELECTED_MARKER_RADIUS + SELECTED_RING + FAN_EDGE_PAD;
 
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -102,6 +116,7 @@ const INKS = {
     ring: '#ffffff',
     plate: '255, 255, 255',
     leg: '60, 60, 67',
+    selected: '#1c1c1e',
     rootFill: '#ffffff',
     rootStroke: 'rgba(60, 60, 67, 0.85)'
   },
@@ -109,6 +124,7 @@ const INKS = {
     ring: '#16181c',
     plate: '92, 96, 106',
     leg: '235, 235, 245',
+    selected: '#ffffff',
     rootFill: '#16181c',
     rootStroke: 'rgba(235, 235, 245, 0.9)'
   }
@@ -136,7 +152,7 @@ export class MarkerRenderer {
     this.frame = 0;
     this.spriteCache = new Map();
     this.lastVisible = [];
-    /** The open fan: { anchor, members, moved }, or null. */
+    /** The open fan: { anchor, members }, or null. */
     this.fan = null;
     this.fanInputs = null;
     this.settledZoom = 0; // zoom when the current selection was made
@@ -209,24 +225,23 @@ export class MarkerRenderer {
       }
       const zoomed = Math.abs(zoom - this.settledZoom) > 0.1;
       const anchor = wasOpen.anchor;
-      if (!zoomed || layoutFan(anchor, [anchor, selected], zoom, { wasOpen: true })) {
-        const layout = layoutFan(anchor, restaurants, zoom, { wasOpen: true, keepId: selected.id, from: wasOpen });
+      if (!zoomed || layoutFan(anchor, [anchor, selected], zoom, { from: wasOpen })) {
+        const layout = layoutFan(anchor, restaurants, zoom, { keepId: selected.id, from: wasOpen });
         if (layout) {
           this.fan = { anchor, ...layout };
           return;
         }
       }
     }
-    const layout = layoutFan(selected, restaurants, zoom, { wasOpen: Boolean(seat), from: seat ? wasOpen : null });
+    const layout = layoutFan(selected, restaurants, zoom, { from: seat ? wasOpen : null });
     if (layout) this.fan = { anchor: selected, ...layout };
   }
 
   /** Room `restaurant` will take up at `zoom` once selected, around its own
    *  position: its whole fan if it opens one, otherwise just the dot. */
   extentAt(restaurant, zoom) {
-    const pad = SELECTED_MARKER_RADIUS + FAN_EDGE_PAD;
     const layout = layoutFan(restaurant, this.read().restaurants, zoom);
-    return fanExtent(layout ?? { members: [{ x: 0, y: 0 }] }, pad);
+    return fanExtent(layout?.members ?? [{ x: 0, y: 0 }], SELECTED_PAD);
   }
 
   /** Screen box of the selected dot, with its fan if one is open; null if nothing
@@ -237,22 +252,13 @@ export class MarkerRenderer {
     const { selected } = this.read();
     if (!selected) return null;
     const origin = this.homePx(this.fan?.anchor ?? selected);
-    const extent = fanExtent(this.fan ?? { members: [{ x: 0, y: 0 }] }, SELECTED_MARKER_RADIUS + FAN_EDGE_PAD);
+    const extent = fanExtent(this.fan?.members ?? [{ x: 0, y: 0 }], SELECTED_PAD);
     return {
       left: origin.x + extent.left,
       right: origin.x + extent.right,
       top: origin.y + extent.top,
       bottom: origin.y + extent.bottom
     };
-  }
-
-  /** Where a dot that an open fan has moved aside is drawn, or null for any other.
-   *  Choosing it opens a fan of its own at its real spot, some way from there. */
-  movedAsidePx(restaurant) {
-    const dot = this.fan?.moved.find((m) => m.restaurant.id === restaurant.id);
-    if (!dot) return null;
-    const home = this.homePx(restaurant);
-    return { x: home.x + dot.x - dot.homeX, y: home.y + dot.y - dot.homeY };
   }
 
   // ---- Motion -------------------------------------------------------------------
@@ -264,9 +270,6 @@ export class MarkerRenderer {
     if (this.fan) {
       for (const m of this.fan.members) {
         targets.set(m.restaurant.id, { ...RESTING, x: m.x - m.homeX, y: m.y - m.homeY, open: 1 });
-      }
-      for (const m of this.fan.moved) {
-        targets.set(m.restaurant.id, { ...RESTING, x: m.x - m.homeX, y: m.y - m.homeY });
       }
     }
     if (selected) targets.set(selected.id, { ...(targets.get(selected.id) ?? RESTING), active: 1 });
@@ -395,7 +398,7 @@ export class MarkerRenderer {
     const layerCtx = layerCanvas.getContext('2d');
     if (!layerCtx) return;
     const radius = markerRadius(z);
-    this.drawPlate(ctx, raisedMarkers); // first, so it never dims a dot at its edge
+    this.drawPlate(ctx, raisedMarkers); // first, so it never dims a dot beside it
     // Shut for good goes at the very bottom.
     const isGone = (marker) => this.statusOf(marker.restaurant).state === 'gone';
     layers.closed.sort((a, b) => isGone(b) - isGone(a));
@@ -420,15 +423,22 @@ export class MarkerRenderer {
 
     this.drawUserLocation(ctx, userLocation, z);
     if (root) this.drawRoot(ctx, map.project([root.lng, root.lat]));
-    this.drawLegs(ctx, raisedMarkers, radius);
+    this.drawTails(ctx, raisedMarkers);
     raisedMarkers.sort((a, b) => a.motion.active - b.motion.active); // stable: still north to south
     for (const marker of raisedMarkers) {
       const { open, active } = marker.motion;
       const { faded, state } = this.statusOf(marker.restaurant);
       const rest = faded ? CLOSED_LAYER_OPACITY * (state === 'gone' ? GONE_OPACITY : 1) : MARKER_LAYER_OPACITY;
       const restRadius = state === 'gone' ? radius * GONE_SCALE : radius;
+      const scale = fanScale({ state, faded });
+      // A closed one is smaller when selected too, but only half as much.
+      const size = lerp(lerp(restRadius, FAN_MARKER_RADIUS * scale, open), SELECTED_MARKER_RADIUS * lerp(1, scale, 0.5), active);
+      if (active) {
+        this.drawPointer(ctx, marker, size);
+        this.drawHalo(ctx, marker, size);
+      }
       ctx.globalAlpha = lerp(rest, 1, Math.max(open, active));
-      this.drawMarker(ctx, marker, lerp(lerp(restRadius, FAN_MARKER_RADIUS, open), SELECTED_MARKER_RADIUS, active));
+      this.drawMarker(ctx, marker, size);
     }
     ctx.globalAlpha = 1;
 
@@ -449,28 +459,82 @@ export class MarkerRenderer {
     ctx.fill();
   }
 
-  /** A line from each displaced dot back to where the restaurant really is. Fades
-   *  out as the dot nears home, where it would only be a stub. */
-  drawLegs(ctx, markers, radius) {
-    const { leg } = this.inks;
+  /** A tail on each displaced dot, tapering to where the restaurant really is. Most
+   *  real spots are under the dot that was tapped, and most of the way there under
+   *  one dot or another, so it has to say which way even when only its first few px
+   *  show. None on a dot that still covers its own real spot. */
+  drawTails(ctx, markers) {
     ctx.save();
-    ctx.lineCap = 'round';
-    for (const { x, y, home, motion } of markers) {
-      const strength = clamp((Math.hypot(motion.x, motion.y) - radius) / 10, 0, 1);
-      if (!motion.open || !strength) continue;
-      ctx.globalAlpha = motion.open * strength;
+    for (const { restaurant, x, y, home, motion } of markers) {
+      const status = this.statusOf(restaurant);
+      const radius = FAN_MARKER_RADIUS * fanScale(status);
+      const length = Math.hypot(motion.x, motion.y);
+      const strength = clamp((length - radius) / 6, 0, 1) * motion.open * (1 - motion.active);
+      if (!strength) continue;
+      const wide = (radius * 0.6) / length;
+      ctx.fillStyle = this.colorOf(restaurant);
+      ctx.globalAlpha = strength * (status.faded ? 0.35 : 0.6);
       ctx.beginPath();
       ctx.moveTo(home.x, home.y);
-      ctx.lineTo(x, y);
-      ctx.strokeStyle = `rgba(${leg}, 0.45)`;
-      ctx.lineWidth = 1.25;
-      ctx.stroke();
+      ctx.lineTo(x - motion.y * wide, y + motion.x * wide);
+      ctx.lineTo(x + motion.y * wide, y - motion.x * wide);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = strength;
       ctx.beginPath();
       ctx.arc(home.x, home.y, 2, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(${leg}, 0.7)`;
       ctx.fill();
     }
     ctx.restore();
+  }
+
+  /** The selected dot's own line to its real spot, over every other dot, so that the
+   *  one place you are asking about is never covered. */
+  drawPointer(ctx, { restaurant, x, y, home, motion }, radius) {
+    const length = Math.hypot(motion.x, motion.y);
+    const edge = radius + SELECTED_RING;
+    const strength = clamp((length - edge) / 6, 0, 1) * motion.open * motion.active;
+    if (!strength) return;
+    const { ring, selected } = this.inks;
+    ctx.save();
+    ctx.globalAlpha = strength;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(home.x, home.y);
+    for (const [color, width] of [[ring, 5], [selected, 2]]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
+    for (const [color, size] of [[ring, 6.5], [selected, 5], [this.colorOf(restaurant), 3]]) {
+      ctx.beginPath();
+      ctx.arc(home.x, home.y, size, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** The dark ring round the selected dot, with a pale edge to lift it off dark rail
+   *  lines. The dot's own white ring fills the gap between. */
+  drawHalo(ctx, { x, y, motion }, radius) {
+    const { ring, selected } = this.inks;
+    ctx.save();
+    ctx.globalAlpha = motion.active;
+    for (const [color, reach] of [[ring, SELECTED_RING], [selected, SELECTED_RING - 1], [ring, 1.5]]) {
+      ctx.beginPath();
+      ctx.arc(x, y, radius + reach * motion.active, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  colorOf(restaurant) {
+    const dark = Boolean(this.read().dark);
+    const { priceRange } = restaurant;
+    return this.statusOf(restaurant).faded ? closedColor(priceRange, dark) : markerColor(priceRange, dark);
   }
 
   /** The tapped point a docked stations strip is measured from. */
@@ -595,8 +659,8 @@ export class MarkerRenderer {
 
   // ---- Interaction ------------------------------------------------------------
 
-  /** Non-mutating: the restaurant under a point (or null). A dot a fan has moved
-   *  is pressed where it has moved to. */
+  /** Non-mutating: the restaurant under a point (or null). A fanned dot is pressed
+   *  where it has moved to. */
   hitTest(point, touch = false) {
     if (!this.map) return null;
     const extra = touch ? TOUCH_HIT_EXTRA : HIT_EXTRA;

@@ -108,6 +108,11 @@ describe('applyPlace', () => {
     });
   });
 
+  it('does not claim to know when a place it had never seen open closed', () => {
+    const { googleId, ...unseen } = open;
+    expect(applyPlace(unseen, found({ businessStatus: 'CLOSED_PERMANENTLY' }), '2026-12-21').since).toBeUndefined();
+  });
+
   it('keeps what we already knew about a closure', () => {
     const gone = { ids: ['k'], name: 'Kiln', closed: 'permanent', since: '2024-05', note: 'Lease ended.', source: 'https://e.com' };
     expect(applyPlace(gone, found({ businessStatus: 'CLOSED_PERMANENTLY' }), '2026-12-21')).toMatchObject({ since: '2024-05', note: 'Lease ended.' });
@@ -132,12 +137,15 @@ describe('queue', () => {
       { ids: ['recent'], googleId: 'a', checked: '2026-12-20' },
       { ids: ['old'], googleId: 'b', checked: '2026-11-01' },
       { ids: ['hand'], by: 'hand' },
-      { ids: ['gone'], closed: 'permanent', checked: '2026-12-01' },
+      { ids: ['gone'], closed: 'permanent', googleId: 'c', checked: '2026-12-01' },
+      { ids: ['reported'], closed: 'permanent', source: 'https://e.com', checked: '2026-12-01' },
+      { ids: ['unproven'], closed: 'permanent', checked: '2026-12-01' },
+      { ids: ['asked'], closed: 'permanent', checked: '2026-12-01', tried: '2026-12-02' },
       { ids: ['doubt'], doubt: true, checked: '2026-12-21' },
       { ids: ['known'], checked: '2026-12-21' }
     ];
-    expect(queue(['recent', 'old', 'hand', 'gone', 'known', 'doubt', 'new'].map(r), places, NOW).map((q) => q.restaurant.id)).toEqual([
-      'doubt', 'new', 'known', 'old', 'recent'
+    expect(queue(['recent', 'old', 'hand', 'gone', 'reported', 'asked', 'known', 'doubt', 'unproven', 'new'].map(r), places, NOW).map((q) => q.restaurant.id)).toEqual([
+      'unproven', 'doubt', 'new', 'known', 'old', 'recent'
     ]);
   });
 });
