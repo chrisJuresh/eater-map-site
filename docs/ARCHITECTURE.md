@@ -126,6 +126,12 @@ src/
   `data-pipeline/scripts/refresh-status.mjs`, which re-checks a few places a day
   against Google. That script must never cost money: read its header before
   touching its caps or its field mask.
+- **What Google Maps says** (rating, kind of food, price, one line of description)
+  comes back with the same calls and sits under `google` in the same record, so it
+  fills in as places are checked. The panel credits it to Google Maps. `priceTier` in
+  `data.js` is Eater's price or else Google's, and is what the list, the panel
+  and search use; the dots, the Eater 38 switch and the list's order use `priceRange`,
+  which must stay Eater's own, because having one is what marks the 38.
 - **Rail overlay**: grey base of every track; National Rail (operator brand
   colours, taken slightly toward grey and white) below TfL lines (their own
   colours), each group over a white casing so crossings are cased off; stations
@@ -325,7 +331,7 @@ src/
   desktop panel sits over the page background and stays near-opaque
   (`--glass-sheet`, 0.93). The docked stations strip is the exception to the blur
   rule: it stands 8px above that sheet and has to read as the same piece of glass, so
-  it takes the sheet's fill, filter, rim and corner. It also lies over the sheet
+  it takes the sheet's fill, filter and rim (its corner stays 14px). It also lies over the sheet
   while that is at rest, because the sheet's upward shadow greyed it, and drops
   beneath when the sheet rises past it (`app.sheetOverStrip`). **Nothing inside the floating sheet may paint an
   opaque fill**: a fill composites on top of the already-composited glass and

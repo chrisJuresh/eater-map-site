@@ -1,5 +1,6 @@
 // Re-check which restaurants have closed, and when the rest open, against Google
-// Places. Made to run every day on a few restaurants: at the default limits it gets
+// Places, and bring back what Google says of each: rating, kind of food, price and a
+// line of description. Made to run every day on a few restaurants: at the default limits it gets
 // round all of them about once a month.
 //
 //   node data-pipeline/scripts/refresh-status.mjs \
@@ -12,7 +13,10 @@
 //      count;
 //   3. it never retries, and stops at the first refusal.
 // Do not add a field to the masks below without looking up what it costs: one dear
-// field reprices the whole call.
+// field reprices the whole call. The description (`editorialSummary`) already puts
+// every call in the dearest tier, "Enterprise + Atmosphere". That is still free: it has
+// 1,000 a month of its own for each method (checked 2026-12-22), the same as the tier
+// below, so all of it comes with the calls the hours need anyway.
 //
 // A record marked "by": "hand" is never touched.
 
@@ -27,7 +31,9 @@ const MATCH_METRES = 150;
 const GONE_RECHECK_DAYS = 180; // the odd closed place does come back
 
 const API = 'https://places.googleapis.com/v1/places';
-const FIELDS = ['id', 'displayName', 'location', 'businessStatus', 'regularOpeningHours.periods', 'currentOpeningHours.periods', 'currentOpeningHours.specialDays'];
+const FIELDS = ['id', 'displayName', 'location', 'businessStatus', 'regularOpeningHours.periods', 'currentOpeningHours.periods', 'currentOpeningHours.specialDays',
+  'types', 'primaryType', 'primaryTypeDisplayName', 'rating', 'userRatingCount', 'priceLevel', 'priceRange', 'editorialSummary'];
+const LANGUAGE = { languageCode: 'en-GB', regionCode: 'GB' };
 
 /** Google counts its months, and its days, in California. */
 export const billingMonth = (now) =>
@@ -120,6 +126,46 @@ export function specialFromCurrent(current) {
   return out;
 }
 
+const TIERS = { PRICE_LEVEL_INEXPENSIVE: '$', PRICE_LEVEL_MODERATE: '$$', PRICE_LEVEL_EXPENSIVE: '$$$', PRICE_LEVEL_VERY_EXPENSIVE: '$$$$' };
+const SOMEWHERE_TO_EAT = ['food', 'restaurant', 'bar', 'cafe', 'pub', 'market', 'lodging'];
+const NOT_A_CUISINE = new Set(['breakfast_restaurant', 'brunch_restaurant', 'buffet_restaurant', 'family_restaurant', 'fast_food_restaurant']);
+
+/** "Indian restaurant" → "Indian"; "Coffee Shop" → "Coffee shop". */
+function kindOf({ primaryType, primaryTypeDisplayName, types = [] }) {
+  const name = primaryTypeDisplayName?.text;
+  if (name && primaryType !== 'restaurant') {
+    const cuisine = name.replace(/\s+restaurant$/i, '');
+    return cuisine !== name ? cuisine : name[0] + name.slice(1).toLowerCase();
+  }
+  // Just "Restaurant", which says nothing here: the cuisine may be among its other types.
+  const type = types.find((t) => t.endsWith('_restaurant') && !NOT_A_CUISINE.has(t));
+  return type?.replace(/_restaurant$/, '').replace('afghani', 'afghan').replace(/(^|_)([a-z])/g, (_, gap, letter) => (gap ? ' ' : '') + letter.toUpperCase());
+}
+
+/** What people spend each, "£20–30" or "£100+". */
+function spendOf(range) {
+  const from = Number(range?.startPrice?.units ?? NaN);
+  const to = Number(range?.endPrice?.units ?? NaN);
+  if (range?.startPrice?.currencyCode !== 'GBP' || !(from > 0)) return undefined;
+  return to > from ? `£${from}–${to}` : `£${from}+`;
+}
+
+/** Google's rating, kind of food, price and description, or null if it has none. */
+export function aboutPlace(place) {
+  // An id can turn out to be the building, or a nursery of the same name.
+  if (!place.types?.some((t) => SOMEWHERE_TO_EAT.includes(t))) return null;
+  const about = {
+    rating: place.userRatingCount > 0 ? place.rating : undefined,
+    ratings: place.rating ? place.userRatingCount : undefined,
+    kind: kindOf(place),
+    price: TIERS[place.priceLevel],
+    spend: spendOf(place.priceRange),
+    text: place.editorialSummary?.text
+  };
+  for (const key of Object.keys(about)) if (!about[key]) delete about[key];
+  return Object.keys(about).length ? about : null;
+}
+
 const valid = (parse, text) => {
   try {
     parse(text);
@@ -131,8 +177,10 @@ const valid = (parse, text) => {
 
 /** What Google's answer makes of a record. */
 export function applyPlace(record, place, today) {
-  const { closed, since, note, source, until, hours, hoursFrom, special, doubt, tried, nowCalled, ...kept } = record;
+  const { closed, since, note, source, until, hours, hoursFrom, special, doubt, tried, nowCalled, google, ...kept } = record;
   const next = { ...kept, googleId: place.id, checked: today };
+  const about = place.businessStatus === 'CLOSED_PERMANENTLY' ? null : aboutPlace(place);
+  if (about) next.google = about;
   const known = nowCalled || record.name;
   if (nowCalled) Object.assign(next, { nowCalled, ...(note ? { note } : {}), ...(source ? { source } : {}) });
   const state = place.businessStatus;
@@ -222,12 +270,12 @@ export async function refresh({ restaurants, file, budget, key, fetch: call = fe
       const base = record ?? { ids, name: restaurant.name };
       let place;
       if (method === 'details') {
-        place = await ask(method, `${API}/${encodeURIComponent(record.googleId)}`, { method: 'GET' }, FIELDS.join(','));
+        place = await ask(method, `${API}/${encodeURIComponent(record.googleId)}?${new URLSearchParams(LANGUAGE)}`, { method: 'GET' }, FIELDS.join(','));
       } else {
         const body = {
           textQuery: `${restaurant.nameCore || restaurant.name}, ${restaurant.address}`,
           pageSize: 5,
-          regionCode: 'GB',
+          ...LANGUAGE,
           locationBias: { circle: { center: { latitude: restaurant.lat, longitude: restaurant.lon }, radius: 300 } }
         };
         const answer = await ask(method, `${API}:searchText`, { method: 'POST', body: JSON.stringify(body) }, FIELDS.map((f) => `places.${f}`).join(','));

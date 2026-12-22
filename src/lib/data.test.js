@@ -5,6 +5,7 @@ import {
   distanceMeters,
   filterRestaurants,
   markerOffset,
+  priceTier,
   rankSearchResults
 } from './data.js';
 
@@ -13,6 +14,24 @@ const raw = [
   { id: 'b', name: 'Beta', address: '2 St', lat: 51.6, lon: -0.2, pageTitle: 'Best Brunch' },
   { id: 'c', name: 'Gamma', address: '3 St', lat: 51.5, lon: -0.1 } // duplicate coordinate of a
 ];
+
+describe('what Google says', () => {
+  const [eater, google, neither] = annotateRestaurants([
+    { id: 'e', name: 'E', lat: 1, lon: 1, priceRange: '$$', google: { price: '$$$' } },
+    { id: 'g', name: 'G', lat: 2, lon: 2, google: { price: '$', kind: 'Korean', text: 'Fried chicken.' } },
+    { id: 'n', name: 'N', lat: 3, lon: 3 }
+  ]);
+
+  it('fills in a price where Eater gives none, without joining the Eater 38', () => {
+    expect([eater, google, neither].map(priceTier)).toEqual(['$$', '$', '']);
+    expect(filterRestaurants([eater, google, neither], '', true)).toEqual([eater]);
+  });
+
+  it('can be searched', () => {
+    expect(filterRestaurants([eater, google, neither], 'korean')).toEqual([google]);
+    expect(filterRestaurants([eater, google, neither], 'fried chicken')).toEqual([google]);
+  });
+});
 
 describe('annotateRestaurants', () => {
   const annotated = annotateRestaurants(raw);
