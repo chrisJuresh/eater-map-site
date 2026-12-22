@@ -14,7 +14,8 @@
 //      (entries within MERGE_METERS). One cluster = one restaurant. This merges the
 //      same restaurant across guides, keeps chains apart (same name, far apart), and
 //      never merges different restaurants that merely share a coordinate (their base
-//      names differ — e.g. Barrafina vs Quo Vadis).
+//      names differ — e.g. Barrafina vs Quo Vadis). Spaces do not count, because guides
+//      disagree about them ("Duck Soup" is "Ducksoup").
 //   3. Recall pass: at the SAME location, also merge records whose name tokens are a
 //      subset of another's AND share the first token (e.g. "Ombra" ⊂ "Ombra Bar &
 //      Restaurant"). Subset + same spot + same leading token can't be two different
@@ -330,7 +331,7 @@ const raw = (payload.restaurants || []).map((r) => ({ ...r, name: dropTheme(r.na
 // 1–2: base-name groups → geographic clusters.
 const byName = new Map();
 for (const r of raw) {
-  const key = nameKey(r.name) || `__${r.id}`; // unkeyable names never merge
+  const key = nameKey(r.name).replaceAll(' ', '') || `__${r.id}`; // unkeyable names never merge
   if (!byName.has(key)) byName.set(key, []);
   byName.get(key).push(r);
 }

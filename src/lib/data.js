@@ -33,13 +33,15 @@ export function annotateRestaurants(items) {
     // Deduped records carry descriptions[]/sources[]; fall back to single fields.
     const descriptionTexts = item.descriptions?.length ? item.descriptions.map((d) => d.text) : [item.description];
     const sourceTitles = item.sources?.length ? item.sources.map((s) => s.pageTitle) : [item.pageTitle];
+    // Guides spell a name differently ("Duck Soup", "Ducksoup"), and either must find it.
+    const sourceNames = item.sources?.map((s) => s.name) ?? [];
     return {
       ...item,
       lat: Number(item.lat),
       lon: Number(item.lon),
       offsetX: offset.x,
       offsetY: offset.y,
-      searchText: [item.name, item.nowCalled, item.address, priceTier(item), item.openFor, item.bestFor, item.google?.kind, item.google?.text, ...descriptionTexts, ...sourceTitles]
+      searchText: [item.name, item.nowCalled, item.address, priceTier(item), item.openFor, item.bestFor, item.google?.kind, item.google?.text, ...descriptionTexts, ...sourceTitles, ...sourceNames]
         .filter(Boolean)
         .join(' ')
         .toLowerCase(),
