@@ -52,8 +52,8 @@ src/
                           white roads, no POI icons or shields); rail + station
                           layers; layer ordering
       markers.js          MarkerRenderer: a layer of the map — white-ringed dots
-                          drawn north to south at a flat 0.8, priced on top,
-                          selected above all; sprite cache; the motion of every
+                          drawn north to south at a flat 0.8, the Eater 38
+                          solid on top, selected above all; sprite cache; the motion of every
                           dot that is not at rest; activate() = tap → select /
                           lines
       railPacks.js        The rail network's tiles: how they are packed, and served
@@ -106,10 +106,12 @@ src/
   so its button is only a star until it is on. It is
   told apart by having a price, which no other guide gives. While it is on the dots
   follow `LIST_RADIUS_STOPS`, big enough to find from across the city. Only the 38 change size
-  (`radiusOf`), or switching back would flash thousands of big dots. They are also all
-  one colour (`LIST_COLORS`), with only their dollar signs to tell the prices apart; the rest of the map fades back under a veil
-  drawn in the dots' own layer, so the map's style is not touched; and each is named
-  where its name covers no dot and no other name (`names.js`). A name is pressed like its
+  (`radiusOf`), or switching back would flash thousands of big dots. With it off they
+  are the same size as every other dot, and over all of them even when closed (`layerOf`),
+  except in an open fan. Either way they are ink with a gold edge
+  (`LIST_COLORS`), with only their dollar signs to tell the prices apart. While it is on
+  the rest of the map fades back under a veil drawn in the dots' own layer, so the
+  map's style is not touched; and each is named where its name covers no dot and no other name (`names.js`). A name is pressed like its
   dot. All of it eases in and out with `grown`.
 - **Nothing snaps**: anything about a dot that differs from rest (pushed aside by a
   fan, grown by selection) lives in `MarkerRenderer.motion` and
@@ -333,7 +335,9 @@ src/
   the results and their count leave it out unless it matches.
 - **The phone sheet**: dragging the head down dismisses it, up opens it in full, and
   tapping the grabber opens or folds it for those who cannot drag. In full it has one scroll, the
-  sheet's own. It keeps showing the last restaurant while it slides out (`leaving`).
+  sheet's own, and at the top of it a pull down from anywhere folds the sheet as the head
+  does. The browser decides with a gesture's first `touchmove` whether it is a scroll, so a
+  scroll that arrives at the top stays one, and it takes another pull to fold. It keeps showing the last restaurant while it slides out (`leaving`).
   Its height at rest is the one the free band is measured from, never the height
   mid-drag or in full, so the map does not move under it. Map buttons the sheet or the
   stations strip would half cover are put away until there is room.

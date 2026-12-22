@@ -10,9 +10,10 @@
 //   says why where it is worth knowing from the map: grey "?" for unknown, grey clock
 //   for closing before you could eat, amber "!" for temporarily closed. Shut for good is
 //   a cross, not a dot
-// - the priced ("38 Best London") markers ON TOP of the regular ones. While they are the
-//   only ones shown (`grown`) the map fades back, and they are bigger, all one colour with
-//   with their price on them, and named where there is room (geometry in names.js)
+// - the priced ("38 Best London") markers ON TOP of every regular one, even when closed:
+//   ink with a gold edge and price, solid when open, but no bigger. While they are the only ones shown (`grown`)
+//   the map fades back, and they are bigger, and named where there is room (geometry in
+//   names.js)
 // - the selected marker drawn above everything, larger, in a dark ring of its own
 // - selecting a marker in a stack fans the stack open (geometry in fan.js)
 //
@@ -37,10 +38,12 @@ import {
   FAN_SPRING,
   GONE_MIN_RADIUS,
   GONE_SCALE,
+  LIST_CHECK_OPACITY,
+  LIST_CLOSED_OPACITY,
   LIST_COLORS,
-  LIST_LAYER_OPACITY,
   LIST_RADIUS_STOPS,
   LIST_VEIL_OPACITY,
+  MARKER_COLOR,
   MARKER_LAYER_OPACITY,
   MARKER_PADDING,
   SELECTED_MARKER_RADIUS,
@@ -48,9 +51,7 @@ import {
   clamp,
   halfGrey,
   hasCoordinates,
-  markerColor,
-  markerRadius,
-  mixColors
+  markerRadius
 } from '../constants.js';
 import { closedRank, inEater38 } from '../data.js';
 import { fanExtent, layoutFan, stackOffset } from './fan.js';
@@ -121,8 +122,8 @@ export function wrapName(name, measure) {
 }
 
 /** Size of the letters of a price, as a share of its dot's radius: as big as that many
- *  signs can be and stay inside the circle. */
-const PRICE_SIZES = { $: 1.25, $$: 1.05, $$$: 0.8, $$$$: 0.63 };
+ *  signs can be and stay inside its edge. */
+const PRICE_SIZES = { $: 1.15, $$: 0.97, $$$: 0.74, $$$$: 0.58 };
 
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -615,12 +616,20 @@ export class MarkerRenderer {
   }
 
   /** Which layer a marker belongs on, bottom to top: 'gone', 'closed', 'check',
-   *  'regular', 'priced', or 'raised' for one in a fan or selected. */
+   *  'regular', 'listed' for any of the Eater 38, or 'raised' for one in a fan or
+   *  selected. */
   layerOf({ restaurant, motion }) {
     if (motion && (motion.open > 0 || motion.active > 0)) return 'raised';
+    if (inEater38(restaurant)) return 'listed';
     const look = this.lookOf(restaurant);
-    if (look !== 'open') return { paused: 'closed', late: 'check' }[look] ?? look;
-    return restaurant.priceRange ? 'priced' : 'regular';
+    return { open: 'regular', paused: 'closed', late: 'check' }[look] ?? look;
+  }
+
+  /** Opacity of one of the Eater 38. They share a layer, so each brings its own. */
+  listedOpacity(restaurant) {
+    const { opacity } = LOOKS[this.lookOf(restaurant)];
+    if (opacity === MARKER_LAYER_OPACITY) return 1;
+    return lerp(opacity, opacity === CHECK_LAYER_OPACITY ? LIST_CHECK_OPACITY : LIST_CLOSED_OPACITY, this.grown);
   }
 
   /** Radius of an open dot at rest, once the switch to or from the Eater 38 is done. */
@@ -703,19 +712,24 @@ export class MarkerRenderer {
     // same way: a consistent scale pattern instead of arbitrary stacking.
     markers.sort((a, b) => a.y - b.y);
 
-    const layers = { gone: [], closed: [], check: [], regular: [], priced: [], raised: [] };
+    const layers = { gone: [], closed: [], check: [], regular: [], listed: [], raised: [] };
     for (const marker of markers) layers[this.layerOf(marker)].push(marker);
+    layers.listed.sort((a, b) => this.listedOpacity(a.restaurant) - this.listedOpacity(b.restaurant));
 
     // Each group off screen, to go on the map at one flat opacity, so overlapping
     // dots do not darken each other.
     painter.begin(width, height);
-    const groups = [[...layers.gone, ...layers.closed], layers.check, [...layers.regular, ...layers.priced]].map((group) =>
+    const groups = [[...layers.gone, ...layers.closed], layers.check, layers.regular, layers.listed].map((group) =>
       group.map((marker) => {
         const sprite = this.spriteOf(marker, restRadius(this.lookOf(marker.restaurant), this.radiusOf(marker.restaurant)));
         return { sprite, x: marker.x, y: marker.y, alpha: 1 };
       })
     );
-    groups.forEach((items, index) => painter.prepareGroup(index, items, groups.slice(index + 1).flat()));
+    groups.forEach((items, index) => {
+      const listed = index === groups.length - 1;
+      const own = listed ? items.map((item, i) => ({ ...item, alpha: this.listedOpacity(layers.listed[i].restaurant) })) : items;
+      painter.prepareGroup(index, own, groups.slice(index + 1).flat());
+    });
     painter.prepareGroup(groups.length, this.nameItems(markers, !map.isMoving()));
 
     this.scene = { width, height, clusters: clusterRaised(layers.raised) };
@@ -750,8 +764,9 @@ export class MarkerRenderer {
       if (!markers.some(({ motion }) => motion.open)) return;
       painter.drawPatch(`plate-${i}`, { box, key: keys[i], paint: (ctx) => this.drawPlate(ctx, markers) }, dpr, settled);
     });
-    ['closed', 'check', 'open'].forEach((look, index) => painter.drawGroup(index, lerp(LOOKS[look].opacity, LIST_LAYER_OPACITY[index], this.grown)));
-    painter.drawGroup(3, 1); // the names
+    ['closed', 'check', 'open'].forEach((look, index) => painter.drawGroup(index, LOOKS[look].opacity));
+    painter.drawGroup(3, 1); // the Eater 38
+    painter.drawGroup(4, 1); // the names
 
     if (userLocation && hasCoordinates(userLocation)) {
       const at = map.project([userLocation.lon, userLocation.lat]);
@@ -886,17 +901,11 @@ export class MarkerRenderer {
   }
 
   colorOf(restaurant) {
-    return this.inkFor(restaurant.priceRange, this.statusOf(restaurant).faded, this.listed(restaurant));
+    return this.inkFor(restaurant.priceRange, this.statusOf(restaurant).faded);
   }
 
-  /** How far a dot has taken on the look of the Eater 38 on their own, in few enough
-   *  steps to keep a sprite of each. */
-  listed(restaurant) {
-    return inEater38(restaurant) ? Math.round(this.grown * 6) / 6 : 0;
-  }
-
-  inkFor(priceRange, faded, listed) {
-    const color = mixColors(markerColor(priceRange, Boolean(this.view.dark)), LIST_COLORS.fill, listed);
+  inkFor(priceRange, faded) {
+    const color = priceRange ? LIST_COLORS.ink : MARKER_COLOR;
     return faded ? halfGrey(color) : color;
   }
 
@@ -912,16 +921,15 @@ export class MarkerRenderer {
   }
 
   spriteOf({ restaurant, motion }, radius) {
-    return this.getSprite(restaurant.priceRange, radius, this.lookOf(restaurant), Boolean(motion && motion.open > motion.active), this.listed(restaurant));
+    return this.getSprite(restaurant.priceRange, radius, this.lookOf(restaurant), Boolean(motion && motion.open > motion.active));
   }
 
   /** Sprites are cut at every fifth of a pixel: fine enough that a growing dot
    *  looks continuous, coarse enough that they are nearly always cached. */
-  getSprite(priceRange, exactRadius, kind = 'open', washed = false, listed = 0) {
+  getSprite(priceRange, exactRadius, kind = 'open', washed = false) {
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const step = Math.round(exactRadius * 5);
-    const dark = Boolean(this.view.dark);
-    const key = `${dark ? 'dark' : 'light'}-${priceRange || 'none'}-${step}-${dpr}-${kind}-${washed}-${listed.toFixed(2)}`;
+    const key = `${this.view.dark ? 'dark' : 'light'}-${priceRange || 'none'}-${step}-${dpr}-${kind}-${washed}`;
     const cached = this.spriteCache.get(key);
     if (cached) return cached;
 
@@ -953,25 +961,26 @@ export class MarkerRenderer {
     }
     ctx.beginPath();
     ctx.arc(center, center, radius, 0, Math.PI * 2);
-    ctx.fillStyle = this.inkFor(priceRange, kind === 'closed' || kind === 'paused', listed);
+    const faded = kind === 'closed' || kind === 'paused';
+    ctx.fillStyle = this.inkFor(priceRange, faded);
     ctx.fill();
     ctx.shadowColor = 'transparent';
     ctx.lineWidth = look.stroke;
     ctx.strokeStyle = this.inks.ring;
     ctx.stroke();
-    if (listed) {
-      ctx.globalAlpha = listed;
-      ctx.lineWidth = Math.max(1, radius * 0.11);
-      ctx.strokeStyle = LIST_COLORS.edge;
-      ctx.stroke();
-    }
 
-    if (priceRange && look.label) {
-      const usual = (priceRange.length >= 4 ? 0.7 : 0.8) * Math.min(radius, 12);
-      const fontSize = lerp(usual, PRICE_SIZES[priceRange] * radius, listed);
+    if (priceRange) {
+      const gold = faded ? halfGrey(LIST_COLORS.gold) : LIST_COLORS.gold;
+      // Inside the dot, so it is no bigger than its neighbours.
+      const edge = Math.max(1, radius * 0.15);
+      ctx.beginPath();
+      ctx.arc(center, center, radius - edge / 2, 0, Math.PI * 2);
+      ctx.lineWidth = edge;
+      ctx.strokeStyle = gold;
+      ctx.stroke();
       ctx.globalAlpha = look.label;
-      ctx.fillStyle = mixColors(dark && priceRange === '$$$$' ? '#1c1c1e' : '#ffffff', LIST_COLORS.price, listed);
-      ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
+      ctx.fillStyle = gold;
+      ctx.font = `800 ${PRICE_SIZES[priceRange] * radius}px Inter, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(priceRange, center, center + 0.5);
@@ -1051,8 +1060,9 @@ export class MarkerRenderer {
       const distanceDifference = a.distance - b.distance;
       if (Math.abs(distanceDifference) > 4) return distanceDifference;
       return (
-        closedRank(this.statusOf(a.restaurant)) - closedRank(this.statusOf(b.restaurant)) ||
+        // The same order as they are drawn in.
         markerPriority(b.restaurant) - markerPriority(a.restaurant) ||
+        closedRank(this.statusOf(a.restaurant)) - closedRank(this.statusOf(b.restaurant)) ||
         distanceDifference ||
         String(a.restaurant.id).localeCompare(String(b.restaurant.id))
       );
