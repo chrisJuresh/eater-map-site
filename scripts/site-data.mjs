@@ -48,58 +48,40 @@ export function splitRestaurant(restaurant) {
 const EXTENT = 8192; // MapLibre's own tile units
 const UNITS_PER_PX = EXTENT / 512;
 
-function tileRange(bounds, z) {
-  const n = 2 ** z;
-  const x = (lon) => Math.floor(((lon + 180) / 360) * n);
-  const y = (lat) => {
-    const sin = Math.sin((lat * Math.PI) / 180);
-    return Math.floor((0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * n);
-  };
-  const clamp = (v) => Math.min(n - 1, Math.max(0, v));
-  // One further each way: a tile also holds what lies just outside it.
-  return [clamp(x(bounds[0]) - 1), clamp(x(bounds[2]) + 1), clamp(y(bounds[3]) - 1), clamp(y(bounds[1]) + 1)];
-}
-
-function boundsOf(features) {
-  const b = [Infinity, Infinity, -Infinity, -Infinity];
-  const visit = (c) => {
-    if (typeof c[0] !== 'number') return c.forEach(visit);
-    b[0] = Math.min(b[0], c[0]);
-    b[1] = Math.min(b[1], c[1]);
-    b[2] = Math.max(b[2], c[0]);
-    b[3] = Math.max(b[3], c[1]);
-  };
-  for (const feature of features) visit(feature.geometry.coordinates);
-  return b;
-}
+// Which of the network's levels of detail (LEVELS in data-pipeline/scripts/rail-network.mjs)
+// each zoom shows.
+const levelAt = (z) => (z < 10 ? 0 : z < 12 ? 1 : z < 14 ? 2 : 3);
 
 /** Pack name → its tiles, `z/x/y` → bytes. */
 export function railTiles({ features }) {
-  const index = new GeoJSONVT(
-    { type: 'FeatureCollection', features },
-    { buffer: 128 * UNITS_PER_PX, tolerance: 0.375 * UNITS_PER_PX, extent: EXTENT, maxZoom: RAIL_MAX_ZOOM }
-  );
-  const bounds = boundsOf(features);
+  const stations = features.filter((f) => f.properties.station);
+  const levels = [0, 1, 2, 3].map((level) => {
+    // What only the tests and build-stations.mjs read stays behind.
+    const drawn = features
+      .filter((f) => f.properties.lod === level)
+      .map(({ properties: { lod, line, tfl, ...properties }, ...feature }) => ({ ...feature, properties }));
+    return new GeoJSONVT(
+      // Stations are only drawn from zoom 10 (see style.js).
+      { type: 'FeatureCollection', features: level ? [...drawn, ...stations] : drawn },
+      { buffer: 128 * UNITS_PER_PX, tolerance: 0.375 * UNITS_PER_PX, extent: EXTENT, maxZoom: RAIL_MAX_ZOOM }
+    );
+  });
   const packs = new Map();
-  for (let z = 0; z <= RAIL_MAX_ZOOM; z++) {
-    const [x0, x1, y0, y1] = tileRange(bounds, z);
-    for (let x = x0; x <= x1; x++) {
-      for (let y = y0; y <= y1; y++) {
-        const tile = index.getTile(z, x, y);
-        // Stations are only drawn from zoom 10 (see style.js).
-        const all = (tile?.features ?? []).filter((f) => z >= 10 || !f.tags.station);
-        if (!all.length) continue;
-        // The grey base is thousands of two-point stubs, all alike: one feature does.
-        const base = all.filter((f) => f.tags.base === true);
-        const rest = all.filter((f) => f.tags.base !== true);
-        const merged = base.length ? [{ type: 2, tags: { base: true }, geometry: base.flatMap((f) => f.geometry) }] : [];
-        const bytes = fromGeojsonVt({ [RAIL_LAYER]: { ...tile, features: [...merged, ...rest] } }, { version: 2, extent: EXTENT });
-        const name = packName(z, x, y);
-        if (!packs.has(name)) packs.set(name, new Map());
-        packs.get(name).set(`${z}/${x}/${y}`, bytes);
-      }
+  // Down from the whole world, only where there is something: the lines are long and thin.
+  const visit = (z, x, y) => {
+    const tile = levels[levelAt(z)].getTile(z, x, y);
+    // Counted before the ones too small to show at this zoom are left out.
+    if (!tile?.numFeatures) return;
+    if (tile.features.length) {
+      const bytes = fromGeojsonVt({ [RAIL_LAYER]: tile }, { version: 2, extent: EXTENT });
+      const name = packName(z, x, y);
+      if (!packs.has(name)) packs.set(name, new Map());
+      packs.get(name).set(`${z}/${x}/${y}`, bytes);
     }
-  }
+    if (z === RAIL_MAX_ZOOM) return;
+    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) visit(z + 1, 2 * x + dx, 2 * y + dy);
+  };
+  visit(0, 0, 0);
   return packs;
 }
 
