@@ -216,6 +216,32 @@ export async function enableOfflineWorker({
 }
 
 /**
+ * Ask how the offline map stands, and once `settled` resolves have the worker download it.
+ *
+ * `ready` resolves while a first worker is still activating, just before it takes control
+ * of the page, so the question goes to the worker itself: `controller` is still null, and
+ * a first visit would never start the download. A worker that takes over later, after a
+ * deploy, has a new pack to fetch and is asked again.
+ */
+export function requestOfflinePack({ serviceWorker, settled }) {
+  if (!serviceWorker) return noop;
+  let disposed = false;
+  const ask = async (message) => {
+    const { active } = await serviceWorker.ready;
+    if (!disposed) (serviceWorker.controller ?? active)?.postMessage(message);
+  };
+  const download = () => settled.then(() => ask({ type: 'get-status' })).catch(noop);
+
+  ask({ type: 'get-status', download: false }).catch(noop);
+  download();
+  serviceWorker.addEventListener('controllerchange', download);
+  return () => {
+    disposed = true;
+    serviceWorker.removeEventListener('controllerchange', download);
+  };
+}
+
+/**
  * Entry point used by the root layout. In dev the worker is actively removed
  * rather than merely skipped, so a leftover production worker cannot keep
  * serving a stale build over the dev server.

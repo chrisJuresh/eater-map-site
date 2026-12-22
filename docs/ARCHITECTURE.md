@@ -154,7 +154,11 @@ src/
   once, and sends your position to nobody; in a worker, so the map does not stop for
   it. It is worked out again when you move 100 m, on the half hour, and when TfL's line
   status changes, and the last answer stands until the next is in. Before the first,
-  and outside London, it is a guess from the distance.
+  and outside London, it is a guess from the distance: a straight line at first, then a
+  square root, because fast trains do most of a long trip. From seven towns 30 to 90 km out
+  that is usually within 15 minutes of TfL's planner, which goes no further; past there it
+  is unchecked. The time is shown however long it is, but over `TRAVEL_IGNORE_MINUTES`
+  open or closed goes by the clock now, not by when you would arrive.
   `data-pipeline/scripts/build-journeys.mjs` makes the file from TfL's open data: every
   bus route and rail line, the minutes between stops, and how many run in each hour of
   a weekday, Saturday and Sunday. It holds no timetable, so a wait is half the gap
@@ -478,7 +482,7 @@ the build where it can. Measure on a slowed-down processor before changing any o
 - **The map opens on the home view** (`bounds`), not on another view first, whose tiles
   would be wasted.
 - **Background work waits for the map** (`whenMapSettled`): registering the worker, and the
-  offline pack.
+  offline pack (`requestOfflinePack`), which one visit is enough to download.
 - **Hashed files are kept for good** (`vercel.json`), the generated data included. Street
   tiles are kept in `eater-tiles`: drawn at once, and refreshed behind if over a day old.
 - MapLibre does not check our style in production (`validateStyle`); `style.test.js` does.

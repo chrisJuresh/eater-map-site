@@ -1,6 +1,6 @@
 <script>
   import { tick } from 'svelte';
-  import { CENTRAL_LONDON, DESCRIPTION_VISIBLE_LINES, IN_VIEW_LIST_LIMIT, TRAVEL_IGNORE_MINUTES, hasCoordinates } from '../constants.js';
+  import { CENTRAL_LONDON, DESCRIPTION_VISIBLE_LINES, IN_VIEW_LIST_LIMIT, hasCoordinates } from '../constants.js';
   import { closedRank, distanceMeters, priceTier } from '../data.js';
   import { buildShareUrl, getCitymapperUrl, getGoogleMapsUrl } from '../links.js';
   import { holidayCaveat, statusText, weekHours } from '../opening.js';
@@ -49,11 +49,8 @@
   // ---- Open or closed ------------------------------------------------------------
   const status = $derived(selected ? app.statuses.get(selected) : null);
   const statusLine = $derived(status ? statusText(status) : null);
-  // Not for a place that has gone, nor from the other end of the country.
-  const journey = $derived.by(() => {
-    const found = selected && status?.state !== 'gone' && app.journeysKnown ? app.journeys.get(selected) : null;
-    return found && found.minutes <= TRAVEL_IGNORE_MINUTES ? found : null;
-  });
+  // However far it is, but not for a place that has gone.
+  const journey = $derived(selected && status?.state !== 'gone' && app.journeysKnown ? app.journeys.get(selected) : null);
   const caveat = $derived(selected && status ? holidayCaveat(selected, status) : '');
   const week = $derived(selected && status?.state !== 'gone' && status?.state !== 'paused' ? weekHours(selected, app.now) : []);
   const checked = $derived(

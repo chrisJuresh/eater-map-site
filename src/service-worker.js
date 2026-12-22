@@ -97,7 +97,9 @@ function ownCache(name) {
 // server no longer has them.
 async function matchAcross(request, { path } = {}) {
   const target = path || pathOf(typeof request === 'string' ? request : request.url);
-  const options = ignoresSearch(target) ? { ignoreSearch: true } : undefined;
+  // Our files are the same whoever asks. A server that says `Vary: Origin` would otherwise
+  // hide them: the page's requests for code and fonts carry an Origin, ours did not.
+  const options = { ignoreSearch: ignoresSearch(target), ignoreVary: true };
 
   // Nearly always here. The full search below costs a phone a few ms for every file.
   const own = (await (await ownCache(SHELL_CACHE)).match(request, options)) || (await (await ownCache(PACK_CACHE)).match(request, options));
@@ -150,7 +152,7 @@ async function carriedOver(url) {
   try {
     for (const key of orderCachesForLookup(await caches.keys(), version)) {
       if (key === PACK_CACHE || !key.startsWith('eater-pack-')) continue;
-      const held = await (await caches.open(key)).match(url, { ignoreSearch: true });
+      const held = await (await caches.open(key)).match(url, { ignoreSearch: true, ignoreVary: true });
       if (held && isUnchanged(held, await fetch(url, { method: 'HEAD', cache: 'no-store' }))) return held;
     }
   } catch {
