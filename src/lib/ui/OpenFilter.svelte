@@ -1,5 +1,5 @@
 <script>
-  /** "Open when?": a pill beside the price filter, and the menu it opens. */
+  /** "Open when?": a pill at the bottom left of the map, and the menu it opens. */
   import { laterTime, londonInput, londonTime, whenText } from '../opening.js';
 
   let { app } = $props();
@@ -159,7 +159,7 @@
     animation: pop-in 180ms var(--ease-out);
   }
 
-  /* The same segmented control as the price filter, inset in the menu. */
+  /* iOS segmented control: a track holding a white "thumb" capsule. */
   .segments {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -254,15 +254,5 @@
     color: var(--label-secondary);
     font-size: 13px;
     line-height: 1.35;
-  }
-
-  /* A narrow map beside the list (a phone on its side, a small tablet): open towards
-     the middle, or the menu runs off the map's edge. */
-  @media (min-width: 821px) and (max-width: 1140px) {
-    .menu {
-      left: auto;
-      right: 0;
-      transform-origin: calc(100% - 60px) 100%;
-    }
   }
 </style>

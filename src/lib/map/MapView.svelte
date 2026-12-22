@@ -104,6 +104,7 @@
         userLocation: app.userLocation,
         dark: app.dark,
         anyTime: app.when === 'any',
+        eater38: app.eater38,
         // Docked, the stations no longer sit at the point they are measured from,
         // so that point gets a mark of its own.
         root: app.stationsDocked ? app.linesPopup : null
@@ -247,6 +248,7 @@
     app.statuses;
     app.selected;
     app.userLocation;
+    app.eater38;
     if (mapReady) {
       renderer?.schedule();
       settleSoon();
@@ -536,7 +538,7 @@
           ],
           {
             maxZoom: 16,
-            padding: app.mobileLayout ? { top: app.topbarBottom + 24, bottom: BOTTOM_CONTROLS * 2, left: 32, right: 32 } : 80,
+            padding: app.mobileLayout ? { top: app.topbarBottom + 24, bottom: BOTTOM_CONTROLS + 24, left: 32, right: 32 } : 80,
             duration: 800
           }
         );
@@ -561,7 +563,7 @@
       ],
       {
         maxZoom: SEARCH_ZOOM,
-        padding: { top: app.topbarBottom + 32, bottom: BOTTOM_CONTROLS * (app.mobileLayout ? 2 : 1) + 24, left: 32, right: 64 },
+        padding: { top: app.topbarBottom + 32, bottom: BOTTOM_CONTROLS + 24, left: 32, right: 64 },
         duration: 800
       }
     );

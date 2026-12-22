@@ -5,6 +5,7 @@ import {
   distanceMeters,
   filterRestaurants,
   markerOffset,
+  priceTier,
   rankSearchResults
 } from './data.js';
 
@@ -13,6 +14,24 @@ const raw = [
   { id: 'b', name: 'Beta', address: '2 St', lat: 51.6, lon: -0.2, pageTitle: 'Best Brunch' },
   { id: 'c', name: 'Gamma', address: '3 St', lat: 51.5, lon: -0.1 } // duplicate coordinate of a
 ];
+
+describe('what Google says', () => {
+  const [eater, google, neither] = annotateRestaurants([
+    { id: 'e', name: 'E', lat: 1, lon: 1, priceRange: '$$', google: { price: '$$$' } },
+    { id: 'g', name: 'G', lat: 2, lon: 2, google: { price: '$', kind: 'Korean', text: 'Fried chicken.' } },
+    { id: 'n', name: 'N', lat: 3, lon: 3 }
+  ]);
+
+  it('fills in a price where Eater gives none, without joining the Eater 38', () => {
+    expect([eater, google, neither].map(priceTier)).toEqual(['$$', '$', '']);
+    expect(filterRestaurants([eater, google, neither], '', true)).toEqual([eater]);
+  });
+
+  it('can be searched', () => {
+    expect(filterRestaurants([eater, google, neither], 'korean')).toEqual([google]);
+    expect(filterRestaurants([eater, google, neither], 'fried chicken')).toEqual([google]);
+  });
+});
 
 describe('annotateRestaurants', () => {
   const annotated = annotateRestaurants(raw);
@@ -27,6 +46,14 @@ describe('annotateRestaurants', () => {
     expect(annotated[1].searchText).toContain('best brunch');
     expect(annotated[0].searchText).toContain('$$');
     expect(annotated[0].searchText).toContain('dinner');
+  });
+
+  it('finds a merged restaurant by any spelling its guides used', () => {
+    const [merged] = annotateRestaurants([
+      { ...raw[0], name: 'Ducksoup', sources: [{ name: 'Ducksoup' }, { name: 'Duck Soup' }] }
+    ]);
+    expect(filterRestaurants([merged], 'duck soup', 'all')).toEqual([merged]);
+    expect(filterRestaurants([merged], 'ducksoup', 'all')).toEqual([merged]);
   });
 
   it('spreads exact-duplicate coordinates into a ring (all members offset)', () => {
@@ -57,17 +84,17 @@ describe('filterRestaurants', () => {
   const annotated = annotateRestaurants(raw);
 
   it('matches text across the search fields', () => {
-    expect(filterRestaurants(annotated, 'brunch', 'all').map((r) => r.id)).toEqual(['b']);
+    expect(filterRestaurants(annotated, 'brunch').map((r) => r.id)).toEqual(['b']);
   });
 
-  it('filters by exact price tier', () => {
-    expect(filterRestaurants(annotated, '', '$$').map((r) => r.id)).toEqual(['a']);
-    expect(filterRestaurants(annotated, '', '$').length).toBe(0);
+  it('keeps to the Eater 38, the only ones with a price', () => {
+    expect(filterRestaurants(annotated, '', true).map((r) => r.id)).toEqual(['a']);
+    expect(filterRestaurants(annotated, '').length).toBe(annotated.length);
   });
 
-  it('combines price and text', () => {
-    expect(filterRestaurants(annotated, 'alpha', '$$').map((r) => r.id)).toEqual(['a']);
-    expect(filterRestaurants(annotated, 'gamma', '$$').length).toBe(0);
+  it('combines the list and text', () => {
+    expect(filterRestaurants(annotated, 'alpha', true).map((r) => r.id)).toEqual(['a']);
+    expect(filterRestaurants(annotated, 'gamma', true).length).toBe(0);
   });
 });
 
@@ -85,29 +112,29 @@ describe('rankSearchResults', () => {
   ]);
 
   it('ranks name hits, then guide-title hits, then other text', () => {
-    const hits = filterRestaurants(annotated, 'chinese', 'all');
+    const hits = filterRestaurants(annotated, 'chinese');
     expect(hits.map((r) => r.id)).toEqual(['desc', 'guide', 'name']);
     expect(rankSearchResults(hits, 'chinese').map((r) => r.id)).toEqual(['name', 'guide', 'desc']);
   });
 
   it('keeps data order within a tier', () => {
-    const hits = filterRestaurants(annotated, 'brunch', 'all');
+    const hits = filterRestaurants(annotated, 'brunch');
     expect(rankSearchResults(hits, 'brunch').map((r) => r.id)).toEqual(['guide', 'name']);
   });
 
   it('puts closed restaurants last, but never below a weaker kind of match', () => {
-    const hits = filterRestaurants(annotated, 'brunch', 'all');
+    const hits = filterRestaurants(annotated, 'brunch');
     const closed = { guide: { state: 'gone', faded: true }, name: { state: 'shut', faded: true } };
     const rank = (r) => closedRank(closed[r.id]);
     expect(rankSearchResults(hits, 'brunch', rank).map((r) => r.id)).toEqual(['name', 'guide']);
-    const chinese = filterRestaurants(annotated, 'chinese', 'all');
+    const chinese = filterRestaurants(annotated, 'chinese');
     expect(rankSearchResults(chinese, 'chinese', (r) => (r.id === 'name' ? 2 : 0))[0].id).toBe('name');
   });
 
   it('finds a renamed restaurant by its new name', () => {
     const renamed = annotateRestaurants([{ id: 'x', name: 'P Franco', nowCalled: '107 Wine Shop', lat: 51.5, lon: -0.1 }]);
-    expect(filterRestaurants(renamed, '107 wine', 'all')).toHaveLength(1);
-    expect(filterRestaurants(renamed, 'p franco', 'all')).toHaveLength(1);
+    expect(filterRestaurants(renamed, '107 wine')).toHaveLength(1);
+    expect(filterRestaurants(renamed, 'p franco')).toHaveLength(1);
   });
 });
 

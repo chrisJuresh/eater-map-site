@@ -23,7 +23,8 @@ export class AppState {
    *  back to the field brings the list out again. */
   resultsHidden = $state(false);
   findingPlace = $state(false);
-  priceFilter = $state('all');
+  /** Show only the Eater 38, with bigger dots. */
+  eater38 = $state(false);
   selected = $state.raw(null);
   /** Phone only: the details sheet is open to its full height. */
   sheetExpanded = $state(false);
@@ -79,6 +80,8 @@ export class AppState {
   topbarBottom = $state(0);
   searchPanelBottom = $state(0);
   detailsSheetTop = $state(0);
+  /** The same edge as it is this frame: dragged up, open in full, or on its way back. */
+  sheetTopNow = $state(0);
   /** Corner taken by the zoom/locate column: its left and bottom edges. */
   zoomControls = $state.raw({ left: Infinity, bottom: 0 });
   /** Below the 820px breakpoint the chrome floats OVER the map. */
@@ -102,7 +105,7 @@ export class AppState {
     for (const [r, status] of statuses) if (status.faded && status.state !== 'gone' && status.state !== 'paused') statuses.set(r, { ...status, faded: false });
     return statuses;
   });
-  matching = $derived(filterRestaurants(this.restaurants, this.searchText, this.priceFilter));
+  matching = $derived(filterRestaurants(this.restaurants, this.searchText, this.eater38));
   /** …less the closed ones, when those are hidden. */
   #found = $derived(this.hideClosed ? this.matching.filter((r) => !this.statuses.get(r)?.faded) : this.matching);
   /** What the map and the lists show. The selected restaurant always stays. */
@@ -154,6 +157,8 @@ export class AppState {
       (!this.detailsSheetTop ||
         this.detailsSheetTop - this.mapBandTop - STATION_DOCK_HEIGHT - STATION_DOCK_GAP >= STATION_DOCK_MIN_BAND)
   );
+  /** The sheet has risen from rest far enough to reach the stations strip. */
+  sheetOverStrip = $derived(this.sheetTopNow > 0 && this.sheetTopNow < this.detailsSheetTop - STATION_DOCK_GAP);
   mapBandBottom = $derived.by(() => {
     if (!this.mobileLayout || !this.detailsSheetTop) return 0;
     return this.detailsSheetTop - (this.stationsDocked ? STATION_DOCK_HEIGHT + STATION_DOCK_GAP : 0);
