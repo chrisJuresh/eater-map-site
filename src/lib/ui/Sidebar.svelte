@@ -1,7 +1,9 @@
 <script>
   import { CENTRAL_LONDON, DESCRIPTION_VISIBLE_LINES, IN_VIEW_LIST_LIMIT, hasCoordinates } from '../constants.js';
-  import { distanceMeters } from '../data.js';
+  import { closedRank, distanceMeters } from '../data.js';
   import { buildShareUrl, getCitymapperUrl, getGoogleMapsUrl } from '../links.js';
+  import { holidayCaveat, statusText, weekHours } from '../opening.js';
+  import StatusIcon from './StatusIcon.svelte';
 
   /**
    * Desktop: right panel — restaurant details when selected, otherwise the
@@ -14,14 +16,14 @@
   const citymapperUrl = $derived(selected ? getCitymapperUrl(selected, app.userLocation, app.isAndroid) : '');
 
   // ---- In-view list ------------------------------------------------------------
-  // Order: $$ first, then $, $$$, $$$$, then the unpriced rest — each group by
+  // Order: open places before closed ones; then $$ first, then $, $$$, $$$$, then the unpriced rest — each group by
   // distance from central London (Charing Cross).
   const PRICE_RANK = { $$: 0, $: 1, $$$: 2, $$$$: 3 };
   const priceRank = (r) => (r.priceRange in PRICE_RANK ? PRICE_RANK[r.priceRange] : 4);
   const inViewSorted = $derived.by(() => {
     const items = app.inView.filter((r) => hasCoordinates(r));
     return [...items].sort((a, b) => {
-      const rank = priceRank(a) - priceRank(b);
+      const rank = closedRank(app.statuses.get(a)) - closedRank(app.statuses.get(b)) || priceRank(a) - priceRank(b);
       if (rank) return rank;
       const distance = distanceMeters(CENTRAL_LONDON, a) - distanceMeters(CENTRAL_LONDON, b);
       if (distance) return distance;
@@ -30,6 +32,18 @@
   });
   const listItems = $derived(inViewSorted.slice(0, IN_VIEW_LIST_LIMIT));
   const listOverflow = $derived(Math.max(0, inViewSorted.length - IN_VIEW_LIST_LIMIT));
+
+  // ---- Open or closed ------------------------------------------------------------
+  const status = $derived(selected ? app.statuses.get(selected) : null);
+  const statusLine = $derived(status ? statusText(status) : null);
+  const caveat = $derived(selected && status ? holidayCaveat(selected, status) : '');
+  const week = $derived(selected && status?.state !== 'gone' && status?.state !== 'paused' ? weekHours(selected, app.now) : []);
+  const checked = $derived(
+    selected?.checked
+      ? new Date(selected.checked).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+      : ''
+  );
+  let weekOpen = $state(false);
 
   // ---- Name parts: simplest restaurant name bold, dishes + suffix smaller ------
   const namePre = $derived(selected?.namePre || ''); // "Kifto/Lamb at "
@@ -61,10 +75,12 @@
     selected?.websiteUrls?.length ? selected.websiteUrls : selected?.websiteUrl ? [selected.websiteUrl] : []
   );
   const phones = $derived(selected?.phones?.length ? selected.phones : selected?.phone ? [selected.phone] : []);
+  // Named, not bare links: two restaurants in one hotel can share a dot.
+  const bookings = $derived(selected?.closed === 'permanent' ? [] : selected?.bookings || []);
   const guideCount = $derived(guideLinks.length);
 
   let sheetEl = $state(null);
-  let openPicker = $state(null); // 'eater' | 'website' | null
+  let openPicker = $state(null); // 'eater' | 'website' | 'book' | null
   const togglePicker = (which) => (openPicker = openPicker === which ? null : which);
   const prettyUrl = (u) => String(u || '').replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '');
 
@@ -95,6 +111,7 @@
     const id = selected?.id || '';
     if (id !== measuredId) {
       openPicker = null;
+      weekOpen = false;
       if (descriptionsEl) descriptionsEl.scrollTop = 0;
       measuredId = id;
     }
@@ -184,8 +201,41 @@
     <div class="meta-row">
       {#if selected.priceRange}<span>{selected.priceRange}</span>{/if}
       {#if selected.openFor}<span>{selected.openFor}</span>{/if}
-      {#if selected.bookingProvider}<span>{selected.bookingProvider}</span>{/if}
     </div>
+    {#if selected.nowCalled}
+      <p class="renamed">Now called <strong>{selected.nowCalled}</strong>{#if selected.renameNote}<span>{selected.renameNote}</span>{/if}</p>
+    {/if}
+    {#if statusLine}
+      <div class="status {status.state}">
+        <button type="button" disabled={!week.length} aria-expanded={week.length ? weekOpen : undefined} onclick={() => (weekOpen = !weekOpen)}>
+          <strong>{statusLine.lead}</strong>{#if statusLine.rest}<span>{statusLine.rest}</span>{/if}
+          {#if week.length}
+            <svg class="caret" class:open={weekOpen} viewBox="0 0 12 8" aria-hidden="true">
+              <path d="M1.5 2.1L6 6.1l4.5-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          {/if}
+        </button>
+        {#if selected.mayHaveClosed}<p class="doubt">May have closed: check before you go</p>{/if}
+        {#if caveat}<p>{caveat}: hours may differ</p>{/if}
+        {#if status.state === 'gone' || status.state === 'paused'}
+          <p>
+            {#if selected.closedNote}{selected.closedNote}{' '}{/if}{#if selected.closedSource}<a href={selected.closedSource} target="_blank" rel="noreferrer">Source</a>{/if}{#if checked}<span class="checked">Checked {checked}</span>{/if}
+          </p>
+        {/if}
+        {#if weekOpen}
+          <dl class="week">
+            {#each week as day (day.name)}
+              <div class:today={day.today}><dt>{day.name}</dt><dd>{day.text}{#if day.special}<em> holiday hours</em>{/if}</dd></div>
+            {/each}
+          </dl>
+          {#if selected.hoursFromOsm}
+            <p class="checked">Hours from OpenStreetMap, may be out of date</p>
+          {:else if checked}
+            <p class="checked">Checked {checked}</p>
+          {/if}
+        {/if}
+      </div>
+    {/if}
     <p class="address">{selected.address}</p>
 
     {#if descriptions.length}
@@ -233,6 +283,10 @@
           {#each websiteUrls as u (u)}
             <a href={u} target="_blank" rel="noreferrer" onclick={() => (openPicker = null)}>{prettyUrl(u)}</a>
           {/each}
+        {:else if openPicker === 'book'}
+          {#each bookings as b (b.url)}
+            <a href={b.url} target="_blank" rel="noreferrer" onclick={() => (openPicker = null)}>{b.name}</a>
+          {/each}
         {:else if openPicker === 'eater'}
           {#each guideLinks as l (l.entryUrl)}
             <a href={l.entryUrl} target="_blank" rel="noreferrer" onclick={() => (openPicker = null)}>{l.pageTitle}</a>
@@ -254,6 +308,31 @@
             ><span class="action-label-full">Google Maps</span><span class="action-label-short">Google</span></span
           >
         </a>
+      {/if}
+      {#if bookings.length === 1}
+        <a href={bookings[0].url} target="_blank" rel="noreferrer" aria-label={`Book a table at ${nameCore}`}>
+          <span class="action-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="19" height="19">
+              <rect x="4" y="5.4" width="16" height="14.6" rx="3" fill="none" stroke="currentColor" stroke-width="1.9" />
+              <path d="M4.4 10h15.2M8.4 3.2v4M15.6 3.2v4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+            </svg>
+          </span>
+          <span class="action-label">Book</span>
+        </a>
+      {:else if bookings.length > 1}
+        <button type="button" class="picker-toggle" class:open={openPicker === 'book'} onclick={() => togglePicker('book')}>
+          <span class="action-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="19" height="19">
+              <rect x="4" y="5.4" width="16" height="14.6" rx="3" fill="none" stroke="currentColor" stroke-width="1.9" />
+              <path d="M4.4 10h15.2M8.4 3.2v4M15.6 3.2v4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+            </svg>
+          </span>
+          <span class="action-label"
+            >Book<svg class="caret" viewBox="0 0 12 8" aria-hidden="true">
+              <path d="M1.5 2.1L6 6.1l4.5-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+            </svg></span
+          >
+        </button>
       {/if}
       {#if citymapperUrl}
         <a class="citymapper-action" href={citymapperUrl} aria-label={`Open mobile directions to ${nameCore} in Citymapper`}>
@@ -344,7 +423,8 @@
         <ul class="in-view">
           {#each listItems as restaurant (restaurant.id)}
             <li>
-              <button type="button" onclick={() => onSelectFromList(restaurant)}>
+              <button type="button" class:closed={app.statuses.get(restaurant)?.faded} onclick={() => onSelectFromList(restaurant)}>
+                {#if app.statuses.get(restaurant)?.faded}<StatusIcon status={app.statuses.get(restaurant)} />{/if}
                 <span class="row-main">
                   <strong>{restaurant.name}</strong>
                   <span class="row-address">{restaurant.address}</span>
@@ -402,14 +482,14 @@
     border: 0;
     border-radius: var(--r-full);
     /* The disc is the glyph's own fill: iOS tertiary-fill grey. */
-    color: rgba(118, 118, 128, 0.24);
+    color: var(--close-disc);
     background: transparent;
     cursor: pointer;
     line-height: 0;
   }
 
   .close-button:hover {
-    color: rgba(118, 118, 128, 0.38);
+    color: var(--close-disc-hover);
   }
 
   .eyebrow {
@@ -470,6 +550,128 @@
     content: '·';
     margin-right: 7px;
     color: var(--label-tertiary);
+  }
+
+  .renamed {
+    margin: 4px 0 0;
+    font-size: 15px;
+  }
+
+  .renamed + .status {
+    margin-top: 4px;
+  }
+
+  .renamed strong {
+    font-weight: 600;
+  }
+
+  .renamed span {
+    display: block;
+    color: var(--label-secondary);
+    font-size: 13px;
+  }
+
+  /* Open or closed, under the name: the first thing to know about a place. Tapping
+     it drops down the week. */
+  .status {
+    margin: -4px 0 8px;
+    font-size: 15px;
+  }
+
+  .status button {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0 6px;
+    margin: 0;
+    padding: 3px 0;
+    border: 0;
+    color: var(--label-secondary);
+    background: transparent;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .status button:disabled {
+    cursor: default;
+  }
+
+  .status strong {
+    font-weight: 600;
+    color: var(--green-text);
+  }
+
+  .status.gone strong,
+  .status.shut strong {
+    color: var(--red-text);
+  }
+
+  .status.late strong,
+  .status.paused strong {
+    color: var(--orange-text);
+  }
+
+  .status.unknown strong {
+    font-weight: 400;
+    color: var(--label-secondary);
+  }
+
+  .status .caret {
+    transition: transform 160ms ease;
+  }
+
+  .status .caret.open {
+    transform: rotate(180deg);
+  }
+
+  .status p {
+    margin: 1px 0 0;
+    color: var(--label-secondary);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .status .doubt {
+    color: var(--orange-text);
+  }
+
+  .status a {
+    color: var(--blue);
+    text-decoration: none;
+  }
+
+  .status a + .checked::before {
+    content: ' · ';
+  }
+
+  .week {
+    display: grid;
+    gap: 5px;
+    margin: 5px 0 7px;
+    font-size: 14px;
+  }
+
+  .week div {
+    display: grid;
+    grid-template-columns: 96px 1fr;
+    color: var(--label-secondary);
+  }
+
+  .week .today {
+    color: var(--label);
+    font-weight: 600;
+  }
+
+  .week dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .week em {
+    font-weight: 400;
+    font-style: normal;
+    color: var(--orange-text);
   }
 
   .address {
@@ -598,13 +800,12 @@
     position: sticky;
     bottom: -28px;
     display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+    gap: 2px;
     margin: 18px -22px -28px;
     padding: 14px 22px max(18px, env(safe-area-inset-bottom));
-    /* Ends on the panel's composited colour (0.93 white over the page grey) so
+    /* Ends on the panel's composited colour (--glass-sheet over --page) so
        the sticky bar leaves no band where the fade lands. */
-    background: linear-gradient(180deg, rgba(254, 254, 254, 0), #fefefe 26%);
+    background: linear-gradient(180deg, var(--panel-clear), var(--panel-solid) 26%);
   }
 
   /* Tinted disc + caption beneath — the Apple Maps place-card action button. */
@@ -615,7 +816,13 @@
     justify-items: center;
     align-content: start;
     gap: 5px;
-    width: 76px; /* fits the longest caption ("Google Maps") on one line */
+    /* Shrinks so that every action stays on one row; a caption wider than its
+       button spills evenly to both sides instead of pushing the disc over. */
+    flex: 1 1 0;
+    min-width: 62px;
+    max-width: 82px;
+    justify-content: center;
+    white-space: nowrap;
     padding: 0;
     border: 0;
     background: transparent;
@@ -642,12 +849,12 @@
   /* Directions is the primary action: filled system blue. */
   .actions .primary .action-icon {
     color: #fff;
-    background: var(--blue);
+    background: var(--blue-fill);
   }
 
   .actions .picker-toggle.open .action-icon {
     color: #fff;
-    background: var(--blue);
+    background: var(--blue-fill);
   }
 
   /* Caption sits on one line under the disc — the caret rides with the word,
@@ -732,6 +939,10 @@
     color: var(--label);
     text-align: left;
     cursor: pointer;
+  }
+
+  .in-view .closed {
+    color: var(--label-secondary);
   }
 
   .in-view button:hover {
@@ -826,7 +1037,7 @@
       height: 5px;
       margin: 0 0 8px;
       border-radius: var(--r-full);
-      background: rgba(60, 60, 67, 0.22);
+      background: var(--grabber);
     }
 
     .close-button {
@@ -922,7 +1133,7 @@
       right: 0;
       min-height: 18%;
       border-radius: var(--r-full);
-      background: rgba(60, 60, 67, 0.35);
+      background: var(--scroll-thumb);
     }
 
     .details-panel .picker-menu {
@@ -950,9 +1161,8 @@
       order: 6;
       flex: 0 0 auto; /* keep full height — don't let the picker squish the buttons */
       display: flex;
-      flex-wrap: nowrap;
       overflow-x: auto;
-      gap: 8px;
+      gap: 2px;
       margin: 4px 0 10px;
       padding: 0 2px 2px;
       background: transparent;
@@ -968,10 +1178,9 @@
     .actions a,
     .actions .share-action,
     .actions .picker-toggle {
-      flex: 0 0 auto;
-      width: 64px;
+      min-width: 54px; /* six of them fit a 375px phone */
+      max-width: 70px;
       font-size: 11px;
-      white-space: nowrap;
     }
 
     .action-icon {

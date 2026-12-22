@@ -1,12 +1,28 @@
 <script>
-  /** Zoom in/out, locate, and the stations popup's switch, stacked on the right
-   *  edge of the map. */
+  /** Zoom in/out, locate, the stations popup's switch and the light/dark switch,
+   *  stacked on the right edge of the map. */
+  import { toggleTheme } from '../theme.js';
   import StationGlyph from './StationGlyph.svelte';
 
   let { app, onZoom, onLocate } = $props();
+
+  let el = $state(null);
+
+  // Report the corner this column takes, so a fan is not left open under it.
+  $effect(() => {
+    if (!el) return;
+    const measure = () => {
+      const box = el.getBoundingClientRect();
+      app.zoomControls = { left: box.left, bottom: box.bottom };
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    observer.observe(document.documentElement);
+    return () => observer.disconnect();
+  });
 </script>
 
-<div class="zoom-controls" aria-label="Zoom controls">
+<div class="zoom-controls" aria-label="Zoom controls" bind:this={el}>
   <!-- Zoom pair share one glass capsule split by a hairline, as on Apple Maps. -->
   <div class="zoom-pair">
     <button type="button" onclick={() => onZoom(1)} aria-label="Zoom in">
@@ -60,6 +76,31 @@
   >
     <StationGlyph slashed={!app.stationsPopupEnabled} />
   </button>
+  <!-- Shows what a tap gives you: the moon in light, the sun in dark. -->
+  <button
+    class="theme-button"
+    type="button"
+    onclick={toggleTheme}
+    aria-label={app.dark ? 'Switch to light mode' : 'Switch to dark mode'}
+    title={app.dark ? 'Light mode' : 'Dark mode'}
+  >
+    <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+      {#if app.dark}
+        <g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+          <circle cx="12" cy="12" r="4.3" />
+          <path d="M12 2.6v2M12 19.4v2M2.6 12h2M19.4 12h2M5.35 5.35l1.42 1.42M17.23 17.23l1.42 1.42M5.35 18.65l1.42-1.42M17.23 6.77l1.42-1.42" />
+        </g>
+      {:else}
+        <path
+          d="M20.4 14.2A8.6 8.6 0 0 1 9.8 3.6a8.6 8.6 0 1 0 10.6 10.6z"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.9"
+          stroke-linejoin="round"
+        />
+      {/if}
+    </svg>
+  </button>
 </div>
 
 <style>
@@ -103,7 +144,8 @@
 
   /* Each single control is its own glass disc, the zoom pair's capsule split. */
   .zoom-controls .location-button,
-  .zoom-controls .stations-button {
+  .zoom-controls .stations-button,
+  .zoom-controls .theme-button {
     border-radius: var(--r-full);
     background: var(--glass);
     -webkit-backdrop-filter: var(--glass-filter);
@@ -120,5 +162,23 @@
      the same grey the popup gives its walk times. */
   .zoom-controls .stations-button.off {
     color: var(--label-secondary);
+  }
+
+  /* A phone on its side is too short for the whole column above the bottom row, so
+     the light/dark switch moves in beside the stations one. */
+  @media (max-height: 430px) {
+    .zoom-controls {
+      grid-template-columns: auto auto;
+      pointer-events: none;
+    }
+
+    .zoom-controls > * {
+      grid-column: 2;
+      pointer-events: auto;
+    }
+
+    .zoom-controls .theme-button {
+      grid-area: 3 / 1;
+    }
   }
 </style>

@@ -9,7 +9,8 @@ mutate it directly.
 src/
   app.css                 Design tokens (iOS system palette + glass materials)
                           and global base
-  app.html                PWA meta / manifest / icons
+  app.html                PWA meta / manifest / icons; picks light or dark before
+                          the first paint
   service-worker.js       Offline lifecycle: verified shell install, background
                           map pack (streaming progress messages), HTTP-Range
                           slicing so .pmtiles reads work from cache
@@ -30,6 +31,10 @@ src/
     state.svelte.js       AppState (runes class): data, filters, selection,
                           offline/install state, popups, in-view list
     data.js               load/annotate/filter restaurants (pure, tested)
+    opening.js            Will it be open when you get there? Hours, travel time,
+                          closures and the words for them (pure, tested)
+    theme.js              Reads that choice for the canvas and the map; lightens
+                          rail colours for a dark ground
     links.js              Google Maps / Citymapper (Android intent) / share URLs
     geocode.js            Nominatim URL builder + fetch (GB, London-biased)
     urlState.js           ?r=<id> + #zoom/lat/lon parse/serialize
@@ -42,18 +47,27 @@ src/
                           layers; layer ordering
       markers.js          MarkerRenderer: canvas overlay — white-ringed dots
                           drawn north to south at a flat 0.8, priced on top,
-                          selected above all; sprite
-                          cache; activate() = tap → select / lines / spiderfy /
-                          zoom; spiderfy fans a stack onto an even ring
+                          selected above all; sprite cache; the motion of every
+                          dot that is not at rest; activate() = tap → select /
+                          lines
+      fan.js              Pure geometry: which overlapping dots open into a fan
+                          at a zoom, and where each one goes
+      hoverIntent.js      When the cursor gets to open the stations pane: at rest on
+                          rail, not in passing (no map in it, tested)
       MapView.svelte      Map lifecycle, events, geolocation, camera API
     ui/
       TopBar.svelte       Search + offline/install chip
       SearchResults.svelte  Dropdown + "Go to place" geocode row
-      ZoomControls.svelte   +/− capsule and locate (arrow, blue while tracking)
+      ZoomControls.svelte   +/− capsule, locate (arrow, blue while tracking), the
+                            stations switch and the light/dark switch
       PriceFilter.svelte    Segmented All/$/$$/$$$/$$$$
+      OpenFilter.svelte     "Open now" pill and menu: now / later / any time, and
+                            whether closed places are faded or hidden
+      StatusIcon.svelte     The closed / temporarily closed / shut icon in lists
       LinesPopup.svelte     Stations within a walk of the popup's root, each
                             with the lines that serve it
       RoadmapMenu.svelte    Planned-features menu (bottom right)
+      MapCredit.svelte      Protomaps / OpenStreetMap credit: opens for 5s, then folds to an info button
       Sidebar.svelte        Desktop: details OR in-view list; mobile: details
                             bottom sheet
       InstallHelp.svelte    Install instructions modal
@@ -66,8 +80,32 @@ src/
   They are drawn onto one offscreen layer composited at a flat
   `MARKER_LAYER_OPACITY` (0.8), so the map shows through and overlaps never
   darken; the selected marker is outside that layer and stays opaque. Priced markers (the "38 Best London" set) are always above
-  regular ones; a selected restaurant renders above everything.
-  Zoom detail tiers at 12/14; duplicate coordinates fan out into rings.
+  regular ones; a selected restaurant renders above everything, larger and in a dark
+  ring (white in dark mode) that nothing else on the map has.
+  A dot's radius follows the zoom continuously (`MARKER_RADIUS_STOPS`), and its
+  ring, shadow and price label follow its radius: there are no detail tiers, since
+  a tier is a step every dot on the map takes at once, mid-pinch. Restaurants at
+  one address are drawn slightly apart, by an offset that scales with the dot.
+- **Nothing snaps**: anything about a dot that differs from rest (pushed aside by a
+  fan, grown by selection) lives in `MarkerRenderer.motion` and
+  springs to its target. Change the target and let it travel; do not write a
+  position straight to the screen. The dots are drawn on the map's own `render`
+  event, so they move in the same frame as the streets under them.
+- **Closed restaurants**: the question is "will it be open when I get there, with
+  time to eat?", answered by `openingStatus` for the arrival time (now plus the
+  quicker of walking and public transport, by distance alone so it works offline).
+  Anything `faded` is drawn on its own layer at `CLOSED_LAYER_OPACITY` UNDER every
+  open dot, half as saturated; one that is gone for good is smaller and fainter
+  still, and one closed for now carries an amber `!` at every zoom where it is a
+  pixel or more. They stay tappable (an open dot wins a tie) because the data can be
+  wrong. Counts leave them out. Unknown hours are never faded.
+- **Status data**: `data/place-status.json`, from the private data repo, holds
+  closures, renames and hours by Eater entry id; `scripts/dedupe.mjs` joins it on
+  through `scripts/place-status.mjs`. Listed under every id of a merged restaurant, it survives a
+  change in the dedupe. A record marked `"by": "hand"` is never overwritten by
+  `data-pipeline/scripts/refresh-status.mjs`, which re-checks a few places a day
+  against Google. That script must never cost money: read its header before
+  touching its caps or its field mask.
 - **Rail overlay**: grey base of every track; National Rail (operator brand
   colours, taken slightly toward grey and white) below TfL lines (their own
   colours), each group over a white casing so crossings are cased off; station
@@ -103,13 +141,29 @@ src/
   bounded to GB with a viewport-fit min zoom; online = Protomaps API (key is
   domain-restricted, safe in the bundle), unbounded, minZoom 2. Swap follows
   the browser's online/offline events.
+- **Stations, docked on a phone**: below the 820px breakpoint the stations are one
+  sideways-scrolling strip (`LinesPopup`'s `docked`, `app.stationsDocked`) on top of
+  the details sheet, or above the bottom controls when nothing is selected. A pane
+  beside the dot covered dots and fan legs you were reaching for, and on a phone
+  there is no side of the dot where it would not. The strip counts as chrome: it
+  shrinks the free band, and it is left out when search results and the sheet
+  together leave under `STATION_DOCK_MIN_BAND` of map. A tapped point on the rail
+  network gets a mark on the map, since the strip no longer points at it. The pane
+  described next is the desktop layout; there it opens beside the whole fan
+  (`gapX`), not beside the dot. What is listed is the same in both.
 - **Stations popup**: the popup answers "what can I get from here?" — every
   station within `WALK_MINUTES_MAX` on foot of a ROOT place, nearest first, each
   with its walk time and the lines that serve it. The root is the selected
   restaurant when there is one (`selectionLines`), and otherwise the point
   tapped/hovered on the rail network (`linesPopup` / `hoverLines`); they take
-  precedence hover → tap → selection, and selecting clears the tap-rooted one so
-  the new selection owns the root. Walk time is crow-flies × `WALK_ROUTE_FACTOR`
+  precedence tap → selection → hover, and selecting clears the tap-rooted one so
+  the new selection owns the root. **What was pressed holds the pane** (`pinnedLines`):
+  passing the cursor over a line while a dot is selected leaves the dot's stations
+  alone, and pressing the line is what moves them there. When hover ranked first,
+  the pane left the dot for every line the cursor crossed and snapped back after.
+  With nothing pinned the pane opens where the cursor comes to rest on rail, holds
+  while the cursor stays near, and goes shortly after it leaves (`hoverIntent.js`,
+  `HOVER_*`). Changing root is a cross-fade between two panes, never a move. Walk time is crow-flies × `WALK_ROUTE_FACTOR`
   at `WALK_METRES_PER_MINUTE`; the list is capped at `STATION_LIST_MAX` because
   central London has ~14 inside the radius. Three cuts make the list say
   something new on every row: a line already reachable from a CLOSER station is
@@ -167,22 +221,41 @@ src/
   middle), reading top to bottom as search results → restaurant → stations popup
   → details sheet. Horizontally it stays centred. The offset goes through
   `easeTo`/`flyTo`, not `jumpTo` — only the animated moves take an `offset`, and
-  a zero duration makes `easeTo` the instant one.
+  a zero duration makes `easeTo` the instant one. A restaurant whose stack will fan
+  out on landing is dropped lower, by the height of the fan above it (`extentAt`).
+  Tapping a dot, or zooming with the buttons, slides the map just far enough that
+  the dot and its fan are clear of the chrome (`revealSelection`); it never zooms,
+  and moves nothing already in the clear. The zoom buttons zoom about the selected
+  dot, or else the middle of the free band.
 - **Interaction**: clicking selects the nearest marker (never zooms). There is no Reset button: the locate control is the
   only camera reset, flying to the live location when there is one and re-fitting
-  the London home view when location is unavailable or denied. The spiderfy fan is **selection-driven**: while
-  a stacked restaurant is selected AND zoom ≥ 14, its stack fans onto one even
-  ring of thumb-sized targets (legs to the origin), following the map. A "stack"
-  is markers whose drawn centres OVERLAP on screen (within `SPIDER_OVERLAP_PX`),
-  gathered non-transitively from the seed (no chaining) and capped to the closest
-  `SPIDER_MAX` — being screen-space it's zoom-aware, so zooming in until markers
-  separate opens no fan. Tapping another leg switches selection and keeps the fan
-  (static against selection). It is NOT static against zoom: zooming in re-evaluates
-  an open fan and prunes legs that have separated from the anchor — plus any member
-  a filter change removed — while always keeping two members so it stays coherent:
-  the anchor and the selected leg (survivors re-lay onto a tighter ring, snapped
-  open in place; zooming out never adds any back). It collapses on
-  deselect, below zoom 14, or when ≤1 member remains stacked. Escape closes
+  the London home view when location is unavailable or denied. The fan is **selection-driven**:
+  selecting a dot that overlaps others opens the stack, if there is room to. The
+  selected dot stays exactly where it was tapped and its neighbours are pushed off it
+  and each other until every pair is `FAN_GAP` apart, no further. Five rules make it behave:
+  1. *It follows the zoom*, worked out on every frame of a pinch, not when the pinch
+     ends, and always carrying on from the frame before so that dots glide. As real
+     positions spread, each dot needs less pushing, so dots slide home by themselves
+     and the fan is gone when nothing overlaps.
+  2. *Crowding decides, not the zoom.* A dot that a pushed one would land on joins the
+     fan, so nothing shows underneath it and nobody is left out. If that takes more
+     than `FAN_MAX` seats the pile is too crowded and the fan stays shut until you
+     zoom in. So four places in a village open from any distance, Soho from about
+     zoom 15 or 16, and everything by 17. (Earlier versions opened Soho regardless, and
+     first hid the dots that did not fit, then packed them round the edge.)
+  3. *Choosing another dot in it changes nothing but the highlight.* Only once the
+     zoom changes can the chosen dot, if it has parted from the first, take over as
+     the one that stays put.
+  4. *What you press is what you see*: hit testing uses the positions being drawn.
+  5. *It says where each place really is.* Most real spots are under the tapped dot,
+     so a thin line to them was mostly hidden. Each dot has a tail in its own colour
+     instead, wide at the dot and tapering to the spot, which gives the direction even
+     when only its first few px show. The selected dot's line and spot are drawn over
+     every other dot.
+
+  Closed restaurants are smaller in a fan, by how closed they are (`fanScale`): shut at
+  the moment, for some weeks, for good.
+  Escape closes
   help → popups → details (which collapses the fan).
 - **Deduped details**: each record is one restaurant merged from many Eater
   guides (`dedupe.mjs`). The title splits into `namePre`/`nameCore`/`namePost`:
@@ -192,6 +265,10 @@ src/
   bounded scroll (custom mobile scrollbar). Differing website/Eater links become
   a picker; differing phones a list; the fullest address wins. Header shows the
   deduped restaurant count (`stats.restaurantCount`), not raw appearances.
+- **Booking links** (`scripts/booking.mjs`): Eater matches these loosely, so only
+  links whose venue name fits the restaurant are kept, and known dead or
+  wrong-branch ones are listed there. `bookings` holds one `{name, url}` per
+  distinct venue; the sheet shows a picker when a dot has more than one.
 - **Map chrome scale**: every floating control uses the `--control-*` tokens in
   `app.css` — `--control-h` (48px: search field, offline chip),
   `--control-h-sm` (44px, the iOS minimum target: zoom, price filter, roadmap)
@@ -221,8 +298,23 @@ src/
   action bar drops the desktop scrim for `background: transparent`. Colour is the iOS light-appearance
   system palette (`--label*`, `--separator*`, `--fill-*`, `--blue` #007AFF);
   actions are blue, never filled ink. Type is SF Pro via `-apple-system` at iOS
-  sizes (17 body / 15 subhead / 13 footnote) with negative tracking. Deliberately
-  light-only: the basemap has no dark style, so dark chrome would fight it.
+  sizes (17 body / 15 subhead / 13 footnote) with negative tracking.
+- **Light and dark**: the theme follows the device until the switch under the map
+  controls is used. That choice is kept in `localStorage` (`theme`), and switching back
+  to the device's own theme clears it, so the app follows the device again. The inline
+  script in `app.html` decides, before the first paint, and writes `data-theme` on
+  `<html>`; the switch goes through the same script (`toggleTheme`).
+  CSS tokens, the map style (`darkFlavor`) and the marker
+  inks all follow that attribute, so chrome and map can never disagree. A component
+  never states a colour of its own: add a token with a value in both blocks of
+  `app.css`. The page used to be light-only, and Android browsers with a dark mode
+  for web pages then recoloured the panels and left the map (a canvas) bright. So the
+  page declares `color-scheme`, which stops them, and the script also probes for a
+  browser that darkens without setting `prefers-color-scheme`. Dark panes are
+  thicker than light ones, because white text has to hold over whatever is behind.
+  Rail colours keep their hue and are lightened only as far as they need
+  (`lineColorOnDark`); black lines turn white. Any new TfL line colour must be added
+  to `TFL_COLORS` in `style.js` (a test fails if one is missing).
 - **Entries list** (desktop idle panel): ordered `$$`, `$`, `$$$`, `$$$$`, then
   the unpriced rest — each group by distance from central London.
 - **Offline**: two versioned cache generations, two tiers.
@@ -230,7 +322,8 @@ src/
   and is verified — install fails rather than let a half-built shell take over.
   `eater-pack-<version>` (data, rail, basemap ≈ 85 MB) downloads in the
   background with byte progress (`precache-progress/done/error/idle` messages),
-  and only "promotes" — dropping the previous generation — once every entry
+  copying any file whose ETag has not changed from the previous generation, and
+  only "promotes" — dropping the previous generation — once every entry
   verifies, so an interrupted upgrade keeps the last known-good map.
   Navigations are **network-first** with a bounded wait (instant from cache when
   the device reports offline); hashed assets are cache-first. pmtiles Range

@@ -1,12 +1,15 @@
 // Central app state (Svelte 5 runes class). One instance, created by the page,
 // passed to components as a prop; components read/mutate it directly.
 
-import { SEARCH_LIMIT } from './constants.js';
-import { filterRestaurants, rankSearchResults } from './data.js';
+import { SEARCH_LIMIT, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, STATION_DOCK_MIN_BAND } from './constants.js';
+import { closedRank, filterRestaurants, rankSearchResults } from './data.js';
+import { openingStatus } from './opening.js';
+import { isDark } from './theme.js';
 
 export class AppState {
-  // Data
-  restaurants = $state([]);
+  // Data. Raw: restaurants are never mutated, the canvas reads every one of them
+  // on every frame, and it compares `selected` to them by identity.
+  restaurants = $state.raw([]);
   byId = new Map();
   stats = $state(null);
   loading = $state(true);
@@ -15,9 +18,17 @@ export class AppState {
   // Filters / selection
   query = $state('');
   priceFilter = $state('all');
-  selected = $state(null);
+  selected = $state.raw(null);
+  /** When you would be eating: 'now' (allowing for the journey), 'later' (at
+   *  `plannedAt`), or 'any' to leave opening hours out of it. */
+  when = $state('now');
+  plannedAt = $state(0);
+  /** Closed restaurants are faded, not removed, since the data can be wrong. */
+  hideClosed = $state(false);
+  now = $state(Date.now()); // ticks every half minute
 
   // Connectivity / environment
+  dark = $state(isDark());
   online = $state(true);
   isAndroid = false;
   isIos = false;
@@ -36,10 +47,10 @@ export class AppState {
 
   // Map-derived UI state
   visibleMarkerCount = $state(0);
-  inView = $state([]); // settled list of restaurants in the current viewport
-  // Stations-within-a-walk popup, in the order they win: the cursor's, the last
-  // tap's, then the selected restaurant's. Payload:
-  // { lng, lat, title?, x, y, w, h, flipX, flipY, stations:[{name,minutes,lines}] }
+  inView = $state.raw([]); // settled list of restaurants in the current viewport
+  // Stations-within-a-walk popup, in the order they win: the last tap's, the
+  // selected restaurant's, then the cursor's. Payload:
+  // { lng, lat, title?, x, y, w, h, gapX, flipX, flipY, stations:[{name,minutes,lines}] }
   hoverLines = $state(null);
   linesPopup = $state(null);
   selectionLines = $state(null);
@@ -53,34 +64,86 @@ export class AppState {
   topbarBottom = $state(0);
   searchPanelBottom = $state(0);
   detailsSheetTop = $state(0);
+  /** Corner taken by the zoom/locate column: its left and bottom edges. */
+  zoomControls = $state.raw({ left: Infinity, bottom: 0 });
   /** Below the 820px breakpoint the chrome floats OVER the map. */
   mobileLayout = $state(false);
 
   // Derived
   searchText = $derived(this.query.trim().toLowerCase());
-  filtered = $derived(filterRestaurants(this.restaurants, this.searchText, this.priceFilter));
+  // Your position to about 100 m: a live fix wanders constantly, and nobody's
+  // arrival time turns on it.
+  originKey = $derived(this.userLocation ? `${this.userLocation.lat.toFixed(3)},${this.userLocation.lon.toFixed(3)}` : '');
+  origin = $derived.by(() => {
+    if (!this.originKey) return null;
+    const [lat, lon] = this.originKey.split(',').map(Number);
+    return { lat, lon };
+  });
+  /** Restaurant → its opening status for the time and place in question. */
+  statuses = $derived.by(() => {
+    const moment = { now: this.now, at: this.when === 'later' ? this.plannedAt : null, from: this.origin };
+    const statuses = new Map(this.restaurants.map((r) => [r, openingStatus(r, moment)]));
+    if (this.when !== 'any') return statuses;
+    for (const [r, status] of statuses) if (status.faded && status.state !== 'gone' && status.state !== 'paused') statuses.set(r, { ...status, faded: false });
+    return statuses;
+  });
+  matching = $derived(filterRestaurants(this.restaurants, this.searchText, this.priceFilter));
+  /** What the map and the lists show. The selected restaurant always stays. */
+  filtered = $derived.by(() => {
+    if (!this.hideClosed) return this.matching;
+    const shown = this.matching.filter((r) => r === this.selected || !this.statuses.get(r)?.faded);
+    // The same restaurants as a minute ago should be the same array: a new one
+    // makes the map work out an open fan again.
+    const last = this.#lastFiltered;
+    if (last.length !== shown.length || last.some((r, i) => r !== shown[i])) this.#lastFiltered = shown;
+    return this.#lastFiltered;
+  });
+  #lastFiltered = [];
   searchResults = $derived(
-    this.searchText ? rankSearchResults(this.filtered, this.searchText).slice(0, SEARCH_LIMIT) : []
+    this.searchText
+      ? rankSearchResults(this.filtered, this.searchText, (r) => closedRank(this.statuses.get(r))).slice(0, SEARCH_LIMIT)
+      : []
   );
-  totalCount = $derived(this.stats?.restaurantCount || this.restaurants.length);
+  // Counts only ever count places you could go to.
+  totalCount = $derived(this.restaurants.filter((r) => !['gone', 'paused'].includes(this.statuses.get(r)?.state)).length);
+  matchCount = $derived(this.filtered.filter((r) => !this.statuses.get(r)?.faded).length);
   downloadPercent = $derived(
     this.downloadTotal ? Math.min(100, Math.round((this.downloadLoaded / this.downloadTotal) * 100)) : 0
   );
   // Switched off, the roots stay where they are and simply stop being drawn — so
   // switching back on shows the stations for whatever is still selected.
-  activeLines = $derived(
-    this.stationsPopupEnabled ? this.hoverLines || this.linesPopup || this.selectionLines : null
-  );
+  //
+  // What was pressed beats what the cursor is passing over: while a pressed place
+  // has its stations open, hovering a line leaves them where they are.
+  pinnedLines = $derived(this.linesPopup || this.selectionLines);
+  activeLines = $derived(this.stationsPopupEnabled ? this.pinnedLines || this.hoverLines : null);
   // The strip of map no chrome is covering — where a jumped-to restaurant and
   // its stations popup have to fit. Desktop's chrome sits beside the map (or in
   // a narrow gutter), so the whole container is free; mobile's is stacked over
   // it. A 0 bottom means nothing covers it: callers substitute the container.
   mapBandTop = $derived(this.mobileLayout ? this.searchPanelBottom || this.topbarBottom : 0);
-  mapBandBottom = $derived(this.mobileLayout ? this.detailsSheetTop : 0);
+  // On that layout the stations are a strip docked above the details sheet, not a
+  // pane beside the dot: there is no room on a phone for a pane that covers nothing
+  // you might want to press. Search results and a sheet open together leave too
+  // little map for the strip as well, so it waits until they do.
+  stationsDocked = $derived(
+    this.mobileLayout &&
+      Boolean(this.activeLines) &&
+      (!this.detailsSheetTop ||
+        this.detailsSheetTop - this.mapBandTop - STATION_DOCK_HEIGHT - STATION_DOCK_GAP >= STATION_DOCK_MIN_BAND)
+  );
+  mapBandBottom = $derived.by(() => {
+    if (!this.mobileLayout || !this.detailsSheetTop) return 0;
+    return this.detailsSheetTop - (this.stationsDocked ? STATION_DOCK_HEIGHT + STATION_DOCK_GAP : 0);
+  });
 
   setRestaurants(restaurants, stats) {
     this.restaurants = restaurants;
-    this.byId = new Map(restaurants.map((r) => [r.id, r]));
+    // Aliases first, so a restaurant's own id always wins.
+    this.byId = new Map([
+      ...restaurants.flatMap((r) => (r.aliases || []).map((id) => [id, r])),
+      ...restaurants.map((r) => [r.id, r])
+    ]);
     this.stats = stats;
   }
 

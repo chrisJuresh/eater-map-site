@@ -6,11 +6,14 @@
   import { geocodePlace } from '$lib/geocode.js';
   import { buildAppUrl, parseUrlState, serializeView } from '$lib/urlState.js';
   import { AppState } from '$lib/state.svelte.js';
+  import { watchTheme } from '$lib/theme.js';
   import MapView from '$lib/map/MapView.svelte';
   import TopBar from '$lib/ui/TopBar.svelte';
   import SearchResults from '$lib/ui/SearchResults.svelte';
   import ZoomControls from '$lib/ui/ZoomControls.svelte';
+  import OpenFilter from '$lib/ui/OpenFilter.svelte';
   import PriceFilter from '$lib/ui/PriceFilter.svelte';
+  import MapCredit from '$lib/ui/MapCredit.svelte';
   import LinesPopup from '$lib/ui/LinesPopup.svelte';
   import RoadmapMenu from '$lib/ui/RoadmapMenu.svelte';
   import Sidebar from '$lib/ui/Sidebar.svelte';
@@ -42,6 +45,7 @@
   }
 
   onMount(() => {
+    const stopTheme = watchTheme((dark) => (app.dark = dark));
     const onConnectivityChange = () => (app.online = navigator.onLine);
     const onLayoutChange = (event) => (app.mobileLayout = event.matches);
     const onBeforeInstallPrompt = (event) => {
@@ -91,9 +95,18 @@
         .catch(() => {});
     }
 
+    // What is open changes with the clock. Phones freeze timers in the background, so
+    // coming back to the app checks it too.
+    const tick = () => (app.now = Date.now());
+    const clock = setInterval(tick, 30000);
+    document.addEventListener('visibilitychange', tick);
+
     load();
 
     return () => {
+      clearInterval(clock);
+      document.removeEventListener('visibilitychange', tick);
+      stopTheme();
       window.removeEventListener('online', onConnectivityChange);
       window.removeEventListener('offline', onConnectivityChange);
       mobileLayoutQuery?.removeEventListener('change', onLayoutChange);
@@ -211,15 +224,14 @@
     <TopBar {app} onGoToSearch={goToSearch} onInstall={install} />
     <SearchResults {app} onSelect={selectFromSearch} onGoToSearch={goToSearch} />
     <ZoomControls {app} onZoom={(d) => mapView?.zoomBy(d)} onLocate={() => mapView?.locate({ restart: true })} />
-    <PriceFilter {app} />
+    <div class="filters">
+      <PriceFilter {app} />
+      <OpenFilter {app} />
+    </div>
     <RoadmapMenu />
     <LinesPopup {app} />
 
-    <div class="attribution">
-      <a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a>
-      <span aria-hidden="true">·</span>
-      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>
-    </div>
+    <MapCredit {app} />
   </section>
 
   <Sidebar {app} onSelectFromList={selectFromList} />
@@ -241,13 +253,17 @@
     min-width: 0;
     height: 100%;
     overflow: hidden;
-    background: #d8dfd4;
+    background: var(--map-void);
   }
 
   /* Offline: undownloaded areas are transparent (no basemap background layer),
      revealing this "offline" watermark on the container behind the map canvas. */
   .map.offline {
     background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='150'%20height='96'%3E%3Ctext%20x='6'%20y='54'%20font-family='sans-serif'%20font-size='17'%20fill='%23aab0a6'%20transform='rotate(-18%206%2054)'%3Eoffline%3C/text%3E%3C/svg%3E");
+  }
+
+  :global(:root[data-theme='dark']) .map.offline {
+    background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='150'%20height='96'%3E%3Ctext%20x='6'%20y='54'%20font-family='sans-serif'%20font-size='17'%20fill='%23565a60'%20transform='rotate(-18%206%2054)'%3Eoffline%3C/text%3E%3C/svg%3E");
   }
 
   .state-pill {
@@ -271,32 +287,15 @@
     color: var(--red);
   }
 
-  /* A 22px glass pill centred against the bottom control row (price / roadmap). */
-  .attribution {
+  .filters {
     position: absolute;
-    right: 130px;
-    bottom: calc(max(12px, env(safe-area-inset-bottom)) + (var(--control-h-sm) - 22px) / 2);
-    z-index: 8;
+    left: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    z-index: 11;
     display: flex;
-    align-items: center;
-    gap: 5px;
-    height: 22px;
-    padding: 0 9px;
-    border-radius: var(--r-full);
-    background: var(--glass);
-    -webkit-backdrop-filter: var(--glass-filter);
-    backdrop-filter: var(--glass-filter);
-    box-shadow: var(--glass-rim);
-    font-size: 11px;
-  }
-
-  .attribution a {
-    color: var(--label-secondary);
-    text-decoration: none;
-  }
-
-  .attribution a:hover {
-    text-decoration: underline;
+    align-items: flex-end;
+    gap: 8px;
+    pointer-events: none;
   }
 
   @media (max-width: 820px) {
@@ -308,10 +307,10 @@
       height: 100dvh;
     }
 
-    /* No room beside the price filter — sit one gap above the bottom row. */
-    .attribution {
-      right: 12px;
-      bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) + 6px);
+    /* No room for a row of both: the opening filter goes above. */
+    .filters {
+      flex-direction: column-reverse;
+      align-items: flex-start;
     }
   }
 </style>

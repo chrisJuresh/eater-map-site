@@ -14,7 +14,7 @@
   const DEV = import.meta.env.DEV;
 
   const app = new AppState();
-  let mapView;
+  let mapView = $state();
   let scale = $state(1);
   let zoom = $state(10);
   let showMarkers = $state(true);
@@ -145,7 +145,7 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: #d8dfd4;
+    background: var(--map-void);
   }
 
   .panel {

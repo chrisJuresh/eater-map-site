@@ -1,101 +1,136 @@
-// Canvas marker overlay + spiderfy.
+// Canvas marker overlay.
 // - every marker white-ringed, drawn north to south so each ring cuts the dot
 //   behind it (a pile reads as scales, not a darker blot), and the whole layer
 //   composited at a flat MARKER_LAYER_OPACITY (0.8) so overlaps never darken
+// - restaurants you would find closed on a fainter layer of their own, UNDER that
+//   one, at half their colour (see opening.js)
 // - the priced ("38 Best London") markers ON TOP of the regular ones
-// - the selected marker drawn above everything at full detail
-// - offscreen sprite cache keyed by price/detail/DPR
-// - tapping a stack fans it out (spiderfy) into spaced, thumb-tappable targets
+// - the selected marker drawn above everything, larger, in a dark ring of its own
+// - selecting a marker in a stack fans the stack open (geometry in fan.js)
+//
+// Nothing here snaps. A dot's size follows the zoom continuously, and anything
+// that differs from its resting state (pushed aside by a fan, grown by selection) is
+// an entry in `motion` that eases towards its target.
 
 import {
-  FULL_MARKER_ZOOM,
+  CLOSED_LAYER_OPACITY,
+  FAN_CLOSED_SCALE,
+  FAN_EDGE_PAD,
+  FAN_FADE_RATE,
+  FAN_GONE_SCALE,
+  FAN_MARKER_RADIUS,
+  FAN_PAUSED_SCALE,
+  FAN_PLATE_OPACITY,
+  FAN_PLATE_RADIUS,
+  FAN_SPRING,
+  GONE_OPACITY,
+  GONE_SCALE,
   MARKER_LAYER_OPACITY,
   MARKER_PADDING,
-  MARKER_SPRITE_PADDING,
-  MID_MARKER_ZOOM,
-  SPIDER_EDGE_PAD,
-  SPIDER_GAP,
-  SPIDER_MAX,
-  SPIDER_MEMBER_OPACITY,
-  SPIDER_MIN_R,
-  SPIDER_MS,
-  SPIDER_OVERLAP_PX,
-  SPIDER_STAGGER,
-  SPIDERFY_MIN_ZOOM,
+  SELECTED_MARKER_RADIUS,
+  SELECTED_RING,
   clamp,
+  closedColor,
   hasCoordinates,
-  markerColor
+  markerColor,
+  markerRadius
 } from '../constants.js';
+import { closedRank } from '../data.js';
+import { fanExtent, layoutFan, stackOffset } from './fan.js';
 
 function markerPriority(restaurant) {
   return restaurant?.priceRange ? 1 : 0;
 }
 
+const OPEN = { state: 'open', faded: false };
+
 // Hit tolerance (px) added to a marker's radius. Coarse pointers (thumbs) get a
 // much larger target than a mouse cursor.
 const HIT_EXTRA = 8;
 const TOUCH_HIT_EXTRA = 22;
-// Full-detail marker radius — fanned targets always draw at this size.
-const FULL_RADIUS = 10;
 
-/** Markers within tolerance of a screen point, nearest-first (deterministic). */
-function candidatesAt(map, restaurants, selectedId, point, extra) {
-  const candidates = [];
-  for (const restaurant of restaurants) {
-    const projected = map.project([restaurant.lon, restaurant.lat]);
-    const x = projected.x + restaurant.offsetX;
-    const y = projected.y + restaurant.offsetY;
-    const distance = Math.hypot(point.x - x, point.y - y);
-    const radius = restaurant.id === selectedId ? 17 : 13;
-    if (distance <= radius + extra) candidates.push({ restaurant, distance });
-  }
-  candidates.sort((a, b) => {
-    const distanceDifference = a.distance - b.distance;
-    if (Math.abs(distanceDifference) > 4) return distanceDifference;
-    return (
-      markerPriority(b.restaurant) - markerPriority(a.restaurant) ||
-      distanceDifference ||
-      String(a.restaurant.id).localeCompare(String(b.restaurant.id))
-    );
-  });
-  return candidates;
+/** Size in a fan, as a share of an open restaurant's. */
+function fanScale({ state, faded }) {
+  if (state === 'gone') return FAN_GONE_SCALE;
+  if (state === 'paused') return FAN_PAUSED_SCALE;
+  return faded ? FAN_CLOSED_SCALE : 1;
 }
 
-// `shadow` is null for the smallest dots: at that size it only muddies the edge.
-function markerDetail(z, active) {
-  if (active) {
-    return { key: 'active', radius: 15, strokeWidth: 3, shadow: { blur: 12, y: 4, alpha: 0.34 }, showPrice: true };
+/** Room around the selected dot's centre: the dot, its rings, and a margin. */
+const SELECTED_PAD = SELECTED_MARKER_RADIUS + SELECTED_RING + FAN_EDGE_PAD;
+
+const lerp = (a, b, t) => a + (b - a) * t;
+
+/** Value at `x` on a line through [x, value] stops, flat beyond the ends. */
+function along(stops, x) {
+  if (x <= stops[0][0]) return stops[0][1];
+  for (let i = 1; i < stops.length; i++) {
+    if (x <= stops[i][0]) {
+      const [x0, v0] = stops[i - 1];
+      const [x1, v1] = stops[i];
+      return lerp(v0, v1, (x - x0) / (x1 - x0));
+    }
   }
-  if (z >= FULL_MARKER_ZOOM) {
-    return { key: 'full', radius: 10, strokeWidth: 2, shadow: { blur: 6, y: 2, alpha: 0.22 }, showPrice: true };
-  }
-  if (z >= MID_MARKER_ZOOM) {
-    return { key: 'mid', radius: 6, strokeWidth: 1.5, shadow: { blur: 2, y: 1, alpha: 0.18 }, showPrice: false };
-  }
-  return { key: 'small', radius: 3.6, strokeWidth: 1, shadow: null, showPrice: false };
+  return stops[stops.length - 1][1];
+}
+
+/** Everything about a dot's look follows from its radius. No shadow on the
+ *  smallest dots: at that size it only muddies the edge. */
+function markerLook(radius) {
+  return {
+    stroke: along([[3.6, 1], [6, 1.5], [10, 2], [15, 3]], radius),
+    shadowBlur: along([[3.6, 0], [6, 2], [10, 6], [15, 12]], radius),
+    shadowY: along([[3.6, 0], [6, 1], [10, 2], [15, 4]], radius),
+    shadowAlpha: along([[3.6, 0], [6, 0.18], [10, 0.22], [15, 0.34]], radius),
+    label: along([[7.5, 0], [9, 1]], radius)
+  };
+}
+
+/** Radius of the temporarily-closed badge, as a share of its dot's. */
+const BADGE_SCALE = 0.55;
+
+/** The amber warning on a restaurant that is shut for now: an exclamation mark, or
+ *  just the amber where a mark would be too small to read. */
+function drawBadge(ctx, x, y, radius, ring) {
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = '#ff9500';
+  ctx.fill();
+  ctx.lineWidth = Math.min(1.5, radius * 0.3);
+  ctx.strokeStyle = ring;
+  ctx.stroke();
+  if (radius < 3.5) return;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x - radius * 0.13, y - radius * 0.58, radius * 0.26, radius * 0.68);
+  ctx.fillRect(x - radius * 0.13, y + radius * 0.28, radius * 0.26, radius * 0.26);
 }
 
 function metersPerPixel(lat, z) {
   return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** z;
 }
 
-const easeOutCubic = (t) => 1 - (1 - t) ** 3;
-
-/**
- * Fan slot offsets (relative to the origin): one even ring, sized so adjacent
- * dots sit ~SPIDER_GAP apart (a tiny, uniform gap), floored at MIN_R for small
- * stacks. The ring grows with count so it never self-overlaps.
- */
-function fanSlots(n) {
-  if (n < 2) return [{ dx: 0, dy: 0 }];
-  const radius = Math.max(SPIDER_MIN_R, SPIDER_GAP / (2 * Math.sin(Math.PI / n)));
-  const slots = [];
-  for (let i = 0; i < n; i++) {
-    const angle = -Math.PI / 2 + (i * 2 * Math.PI) / n; // start at 12 o'clock, clockwise
-    slots.push({ dx: radius * Math.cos(angle), dy: radius * Math.sin(angle) });
+/** The overlay's own inks. In dark the ring is the map's ground rather than white: it
+ *  still cuts each dot out of the one behind, without a thousand bright circles. */
+const INKS = {
+  light: {
+    ring: '#ffffff',
+    plate: '255, 255, 255',
+    leg: '60, 60, 67',
+    selected: '#1c1c1e',
+    rootFill: '#ffffff',
+    rootStroke: 'rgba(60, 60, 67, 0.85)'
+  },
+  dark: {
+    ring: '#16181c',
+    plate: '92, 96, 106',
+    leg: '235, 235, 245',
+    selected: '#ffffff',
+    rootFill: '#16181c',
+    rootStroke: 'rgba(235, 235, 245, 0.9)'
   }
-  return slots;
-}
+};
+
+const RESTING = { x: 0, y: 0, open: 0, active: 0 };
 
 export class MarkerRenderer {
   /**
@@ -103,7 +138,9 @@ export class MarkerRenderer {
    * @param {import('maplibre-gl').Map} opts.map
    * @param {HTMLCanvasElement} opts.canvas
    * @param {HTMLElement} opts.host - element whose size defines the viewport
-   * @param {() => {restaurants: any[], selectedId: any, userLocation: any}} opts.read
+   * @param {() => {restaurants: any[], selected: any, userLocation: any, root?: any, dark?: boolean, statuses?: Map<any, any>}} opts.read
+   *   `statuses` maps a restaurant to its opening status; one that is missing is open.
+   *   `root` is a tapped point on the rail network, pinned while its stations show
    * @param {(count: number) => void} [opts.onVisibleCount]
    */
   constructor({ map, canvas, host, read, onVisibleCount }) {
@@ -115,9 +152,17 @@ export class MarkerRenderer {
     this.frame = 0;
     this.spriteCache = new Map();
     this.lastVisible = [];
-    // Spiderfy state (null when closed). members[].tx/ty are absolute screen px.
-    this.spider = null;
-    this.spiderFrame = 0;
+    /** The open fan: { anchor, members }, or null. */
+    this.fan = null;
+    this.fanInputs = null;
+    this.settledZoom = 0; // zoom when the current selection was made
+    /** id → where a dot is on its way to and from (see RESTING). */
+    this.motion = new Map();
+    this.lastTick = 0;
+  }
+
+  get inks() {
+    return this.read().dark ? INKS.dark : INKS.light;
   }
 
   schedule() {
@@ -128,26 +173,178 @@ export class MarkerRenderer {
     });
   }
 
+  /** Draw a pending frame now. Called as the map finishes painting, so the dots
+   *  move in the same frame as the streets under them instead of one behind. */
+  flush() {
+    if (!this.frame) return;
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.draw();
+  }
+
   destroy() {
     if (this.frame) cancelAnimationFrame(this.frame);
-    if (this.spiderFrame) cancelAnimationFrame(this.spiderFrame);
     this.frame = 0;
-    this.spiderFrame = 0;
-    this.spider = null;
+    this.fan = null;
     this.map = null;
   }
 
-  isSpiderOpen() {
-    return !!this.spider;
+  // ---- Fan ----------------------------------------------------------------------
+
+  isFanOpen() {
+    return !!this.fan;
   }
 
-  collapseSpider() {
-    if (this.spiderFrame) cancelAnimationFrame(this.spiderFrame);
-    this.spiderFrame = 0;
-    if (this.spider) {
-      this.spider = null;
-      this.schedule();
+  /**
+   * Bring the fan in line with the selection, the zoom and the filter. Cheap to
+   * call when none of them changed.
+   *
+   * Choosing another dot inside an open fan leaves the fan alone: tapping through
+   * the options must not reshuffle them. Once the zoom changes, a chosen dot that
+   * has parted from the old anchor becomes the anchor itself.
+   */
+  updateFan() {
+    if (!this.map) return;
+    const { restaurants, selected } = this.read();
+    const zoom = this.map.getZoom();
+    const last = this.fanInputs;
+    const reselected = last?.selected !== selected;
+    if (last && !reselected && last.zoom === zoom && last.restaurants === restaurants) return;
+    this.fanInputs = { restaurants, selected, zoom };
+    if (reselected) this.settledZoom = zoom;
+
+    const wasOpen = this.fan;
+    this.fan = null;
+    if (!selected || !restaurants.includes(selected)) return;
+
+    const seat = wasOpen?.members.find((m) => m.restaurant.id === selected.id);
+    if (seat && restaurants.includes(wasOpen.anchor)) {
+      if (reselected && last.zoom === zoom && last.restaurants === restaurants) {
+        this.fan = wasOpen;
+        return;
+      }
+      const zoomed = Math.abs(zoom - this.settledZoom) > 0.1;
+      const anchor = wasOpen.anchor;
+      if (!zoomed || layoutFan(anchor, [anchor, selected], zoom, { from: wasOpen })) {
+        const layout = layoutFan(anchor, restaurants, zoom, { keepId: selected.id, from: wasOpen });
+        if (layout) {
+          this.fan = { anchor, ...layout };
+          return;
+        }
+      }
     }
+    const layout = layoutFan(selected, restaurants, zoom, { from: seat ? wasOpen : null });
+    if (layout) this.fan = { anchor: selected, ...layout };
+  }
+
+  /** Room `restaurant` will take up at `zoom` once selected, around its own
+   *  position: its whole fan if it opens one, otherwise just the dot. */
+  extentAt(restaurant, zoom) {
+    const layout = layoutFan(restaurant, this.read().restaurants, zoom);
+    return fanExtent(layout?.members ?? [{ x: 0, y: 0 }], SELECTED_PAD);
+  }
+
+  /** Screen box of the selected dot, with its fan if one is open; null if nothing
+   *  is selected. */
+  selectionBox() {
+    if (!this.map) return null;
+    this.updateFan();
+    const { selected } = this.read();
+    if (!selected) return null;
+    const origin = this.homePx(this.fan?.anchor ?? selected);
+    const extent = fanExtent(this.fan?.members ?? [{ x: 0, y: 0 }], SELECTED_PAD);
+    return {
+      left: origin.x + extent.left,
+      right: origin.x + extent.right,
+      top: origin.y + extent.top,
+      bottom: origin.y + extent.bottom
+    };
+  }
+
+  // ---- Motion -------------------------------------------------------------------
+
+  /** Where every displaced or selected dot should end up. */
+  motionTargets() {
+    const targets = new Map();
+    const { selected } = this.read();
+    if (this.fan) {
+      for (const m of this.fan.members) {
+        targets.set(m.restaurant.id, { ...RESTING, x: m.x - m.homeX, y: m.y - m.homeY, open: 1 });
+      }
+    }
+    if (selected) targets.set(selected.id, { ...(targets.get(selected.id) ?? RESTING), active: 1 });
+    return targets;
+  }
+
+  /** Advance every dot by `seconds`; true while anything is still moving. */
+  step(seconds) {
+    const targets = this.motionTargets();
+    for (const id of targets.keys()) {
+      if (!this.motion.has(id)) this.motion.set(id, { ...RESTING, vx: 0, vy: 0 });
+    }
+    const instant = globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    const fade = instant ? 1 : 1 - Math.exp(-FAN_FADE_RATE * seconds);
+    const { speed, damping } = FAN_SPRING;
+    let moving = false;
+    for (const [id, dot] of this.motion) {
+      const target = targets.get(id) ?? RESTING;
+      if (instant) {
+        dot.x = target.x;
+        dot.y = target.y;
+        dot.vx = dot.vy = 0;
+      } else {
+        // Small fixed steps keep the spring stable whatever the frame rate.
+        for (let left = seconds; left > 1e-6; left -= 1 / 240) {
+          const dt = Math.min(left, 1 / 240);
+          dot.vx += (speed * speed * (target.x - dot.x) - 2 * damping * speed * dot.vx) * dt;
+          dot.vy += (speed * speed * (target.y - dot.y) - 2 * damping * speed * dot.vy) * dt;
+          dot.x += dot.vx * dt;
+          dot.y += dot.vy * dt;
+        }
+      }
+      for (const key of ['open', 'active']) dot[key] += (target[key] - dot[key]) * fade;
+
+      const settled =
+        Math.hypot(target.x - dot.x, target.y - dot.y) < 0.1 &&
+        Math.hypot(dot.vx, dot.vy) < 2 &&
+        ['open', 'active'].every((key) => Math.abs(target[key] - dot[key]) < 0.01);
+      if (!settled) moving = true;
+      else if (targets.has(id)) Object.assign(dot, target, { vx: 0, vy: 0 });
+      else this.motion.delete(id);
+    }
+    return moving;
+  }
+
+  // ---- Drawing ------------------------------------------------------------------
+
+  statusOf(restaurant) {
+    return this.read().statuses?.get(restaurant) ?? OPEN;
+  }
+
+  /** Which layer a marker belongs on, bottom to top: 'closed', 'regular', 'priced',
+   *  or 'raised' for one in a fan or selected. */
+  layerOf({ restaurant, motion }) {
+    if (motion && (motion.open > 0 || motion.active > 0)) return 'raised';
+    if (this.statusOf(restaurant).faded) return 'closed';
+    return restaurant.priceRange ? 'priced' : 'regular';
+  }
+
+  /** A marker's own spot on screen, before any fan moves it. */
+  homePx(restaurant) {
+    const point = this.map.project([restaurant.lon, restaurant.lat]);
+    const offset = stackOffset(restaurant, this.map.getZoom());
+    return { x: point.x + offset.x, y: point.y + offset.y };
+  }
+
+  /** Every marker where it currently is on screen. Shared by drawing and hit
+   *  testing, so what you press is always what you see. */
+  placeMarkers() {
+    const { restaurants } = this.read();
+    return restaurants.map((restaurant) => {
+      const home = this.homePx(restaurant);
+      const motion = this.motion.get(restaurant.id) ?? null;
+      return { restaurant, home, motion, x: home.x + (motion?.x ?? 0), y: home.y + (motion?.y ?? 0) };
+    });
   }
 
   draw() {
@@ -170,37 +367,29 @@ export class MarkerRenderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    const { restaurants, selectedId, userLocation } = this.read();
+    // Coming from rest there is no meaningful "time since the last frame".
+    const now = performance.now();
+    const seconds = this.lastTick ? Math.min(0.05, (now - this.lastTick) / 1000) : 1 / 60;
+    this.updateFan();
+    const moving = this.step(seconds);
+    this.lastTick = moving ? now : 0;
+
+    const { userLocation, root } = this.read();
     const z = map.getZoom();
-    const spiderIds = this.spider ? new Set(this.spider.members.map((m) => m.restaurant.id)) : null;
-    const markers = [];
-    for (const restaurant of restaurants) {
-      const point = map.project([restaurant.lon, restaurant.lat]);
-      const x = point.x + restaurant.offsetX;
-      const y = point.y + restaurant.offsetY;
-      if (x < -MARKER_PADDING || x > width + MARKER_PADDING || y < -MARKER_PADDING || y > height + MARKER_PADDING) continue;
-      markers.push({ restaurant, x, y });
-    }
+    const onScreen = ({ x, y }) =>
+      x >= -MARKER_PADDING && x <= width + MARKER_PADDING && y >= -MARKER_PADDING && y <= height + MARKER_PADDING;
+    const markers = this.placeMarkers().filter((marker) => onScreen(marker.home) || onScreen(marker));
     this.lastVisible = markers.map((m) => m.restaurant);
-    this.onVisibleCount?.(markers.length);
+    this.onVisibleCount?.(markers.filter((m) => !this.statusOf(m.restaurant).faded).length);
     // North first, so each dot overlaps the one behind it (up the screen) the
     // same way: a consistent scale pattern instead of arbitrary stacking.
     markers.sort((a, b) => a.y - b.y);
 
-    const regularMarkers = [];
-    const pricedMarkers = [];
-    let selectedMarker = null;
-    for (const marker of markers) {
-      if (spiderIds?.has(marker.restaurant.id)) continue; // drawn in the spider tail instead
-      if (marker.restaurant.id === selectedId) {
-        selectedMarker = marker;
-        continue;
-      }
-      if (marker.restaurant.priceRange) pricedMarkers.push(marker);
-      else regularMarkers.push(marker);
-    }
+    const layers = { closed: [], regular: [], priced: [], raised: [] };
+    for (const marker of markers) layers[this.layerOf(marker)].push(marker);
+    const raisedMarkers = layers.raised;
 
-    // Every dot onto an offscreen layer, then that layer at one flat opacity, so
+    // Each group onto an offscreen layer, then that layer at one flat opacity, so
     // overlapping dots do not darken each other.
     if (!this.layerCanvas) this.layerCanvas = document.createElement('canvas');
     const layerCanvas = this.layerCanvas;
@@ -208,63 +397,228 @@ export class MarkerRenderer {
     if (layerCanvas.height !== targetHeight) layerCanvas.height = targetHeight;
     const layerCtx = layerCanvas.getContext('2d');
     if (!layerCtx) return;
-    layerCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    layerCtx.clearRect(0, 0, width, height);
-    for (const marker of regularMarkers) this.drawMarker(layerCtx, marker, false, z);
-    for (const marker of pricedMarkers) this.drawMarker(layerCtx, marker, false, z);
-    ctx.save();
-    ctx.globalAlpha = MARKER_LAYER_OPACITY;
-    ctx.drawImage(layerCanvas, 0, 0, width, height);
-    ctx.restore();
+    const radius = markerRadius(z);
+    this.drawPlate(ctx, raisedMarkers); // first, so it never dims a dot beside it
+    // Shut for good goes at the very bottom.
+    const isGone = (marker) => this.statusOf(marker.restaurant).state === 'gone';
+    layers.closed.sort((a, b) => isGone(b) - isGone(a));
+    for (const [group, opacity] of [
+      [layers.closed, CLOSED_LAYER_OPACITY],
+      [[...layers.regular, ...layers.priced], MARKER_LAYER_OPACITY]
+    ]) {
+      if (!group.length) continue;
+      layerCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      layerCtx.clearRect(0, 0, width, height);
+      for (const marker of group) {
+        const gone = isGone(marker);
+        layerCtx.globalAlpha = gone ? GONE_OPACITY : 1;
+        this.drawMarker(layerCtx, marker, radius * (gone ? GONE_SCALE : 1));
+      }
+      layerCtx.globalAlpha = 1;
+      ctx.save();
+      ctx.globalAlpha = opacity;
+      ctx.drawImage(layerCanvas, 0, 0, width, height);
+      ctx.restore();
+    }
 
-    if (selectedMarker) this.drawMarker(ctx, selectedMarker, true, z);
     this.drawUserLocation(ctx, userLocation, z);
-    if (this.spider) this.drawSpider(ctx, z, selectedId);
+    if (root) this.drawRoot(ctx, map.project([root.lng, root.lat]));
+    this.drawTails(ctx, raisedMarkers);
+    raisedMarkers.sort((a, b) => a.motion.active - b.motion.active); // stable: still north to south
+    for (const marker of raisedMarkers) {
+      const { open, active } = marker.motion;
+      const { faded, state } = this.statusOf(marker.restaurant);
+      const rest = faded ? CLOSED_LAYER_OPACITY * (state === 'gone' ? GONE_OPACITY : 1) : MARKER_LAYER_OPACITY;
+      const restRadius = state === 'gone' ? radius * GONE_SCALE : radius;
+      const scale = fanScale({ state, faded });
+      // A closed one is smaller when selected too, but only half as much.
+      const size = lerp(lerp(restRadius, FAN_MARKER_RADIUS * scale, open), SELECTED_MARKER_RADIUS * lerp(1, scale, 0.5), active);
+      if (active) {
+        this.drawPointer(ctx, marker, size);
+        this.drawHalo(ctx, marker, size);
+      }
+      ctx.globalAlpha = lerp(rest, 1, Math.max(open, active));
+      this.drawMarker(ctx, marker, size);
+    }
+    ctx.globalAlpha = 1;
+
+    if (moving) this.schedule();
   }
 
-  drawMarker(ctx, marker, active, z) {
-    const sprite = this.getSprite(marker.restaurant.priceRange, active, z);
+  /** A pale plate joined up behind the fanned dots, so they read as one group laid
+   *  over the map. One path, so its circles merge into a single even tone. */
+  drawPlate(ctx, markers) {
+    ctx.beginPath();
+    for (const { x, y, motion } of markers) {
+      if (!motion.open) continue;
+      const radius = FAN_PLATE_RADIUS * motion.open;
+      ctx.moveTo(x + radius, y);
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+    }
+    ctx.fillStyle = `rgba(${this.inks.plate}, ${FAN_PLATE_OPACITY})`;
+    ctx.fill();
+  }
+
+  /** A tail on each displaced dot, tapering to where the restaurant really is. Most
+   *  real spots are under the dot that was tapped, and most of the way there under
+   *  one dot or another, so it has to say which way even when only its first few px
+   *  show. None on a dot that still covers its own real spot. */
+  drawTails(ctx, markers) {
+    ctx.save();
+    for (const { restaurant, x, y, home, motion } of markers) {
+      const status = this.statusOf(restaurant);
+      const radius = FAN_MARKER_RADIUS * fanScale(status);
+      const length = Math.hypot(motion.x, motion.y);
+      const strength = clamp((length - radius) / 6, 0, 1) * motion.open * (1 - motion.active);
+      if (!strength) continue;
+      const wide = (radius * 0.6) / length;
+      ctx.fillStyle = this.colorOf(restaurant);
+      ctx.globalAlpha = strength * (status.faded ? 0.35 : 0.6);
+      ctx.beginPath();
+      ctx.moveTo(home.x, home.y);
+      ctx.lineTo(x - motion.y * wide, y + motion.x * wide);
+      ctx.lineTo(x + motion.y * wide, y - motion.x * wide);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = strength;
+      ctx.beginPath();
+      ctx.arc(home.x, home.y, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** The selected dot's own line to its real spot, over every other dot, so that the
+   *  one place you are asking about is never covered. */
+  drawPointer(ctx, { restaurant, x, y, home, motion }, radius) {
+    const length = Math.hypot(motion.x, motion.y);
+    const edge = radius + SELECTED_RING;
+    const strength = clamp((length - edge) / 6, 0, 1) * motion.open * motion.active;
+    if (!strength) return;
+    const { ring, selected } = this.inks;
+    ctx.save();
+    ctx.globalAlpha = strength;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(home.x, home.y);
+    for (const [color, width] of [[ring, 5], [selected, 2]]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
+    for (const [color, size] of [[ring, 6.5], [selected, 5], [this.colorOf(restaurant), 3]]) {
+      ctx.beginPath();
+      ctx.arc(home.x, home.y, size, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** The dark ring round the selected dot, with a pale edge to lift it off dark rail
+   *  lines. The dot's own white ring fills the gap between. */
+  drawHalo(ctx, { x, y, motion }, radius) {
+    const { ring, selected } = this.inks;
+    ctx.save();
+    ctx.globalAlpha = motion.active;
+    for (const [color, reach] of [[ring, SELECTED_RING], [selected, SELECTED_RING - 1], [ring, 1.5]]) {
+      ctx.beginPath();
+      ctx.arc(x, y, radius + reach * motion.active, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  colorOf(restaurant) {
+    const dark = Boolean(this.read().dark);
+    const { priceRange } = restaurant;
+    return this.statusOf(restaurant).faded ? closedColor(priceRange, dark) : markerColor(priceRange, dark);
+  }
+
+  /** The tapped point a docked stations strip is measured from. */
+  drawRoot(ctx, { x, y }) {
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.fillStyle = this.inks.rootFill;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = this.inks.rootStroke;
+    ctx.stroke();
+  }
+
+  drawMarker(ctx, marker, radius) {
+    const { restaurant, motion } = marker;
+    const { faded, state } = this.statusOf(restaurant);
+    const sprite = this.getSprite(restaurant.priceRange, radius, {
+      closed: faded,
+      pale: faded && Boolean(motion && motion.open > motion.active),
+      badge: state === 'paused'
+    });
     ctx.drawImage(sprite.canvas, marker.x - sprite.size / 2, marker.y - sprite.size / 2, sprite.size, sprite.size);
   }
 
-  getSprite(priceRange, active, z) {
+  /** Sprites are cut at every fifth of a pixel: fine enough that a growing dot
+   *  looks continuous, coarse enough that they are nearly always cached. */
+  getSprite(priceRange, exactRadius, { closed = false, pale = false, badge = false } = {}) {
     const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const normalizedPrice = priceRange || 'none';
-    const detail = markerDetail(z, active);
-    const key = `${normalizedPrice}-${detail.key}-${dpr}`;
+    const step = Math.round(exactRadius * 5);
+    const dark = Boolean(this.read().dark);
+    const key = `${dark ? 'dark' : 'light'}-${priceRange || 'none'}-${step}-${dpr}-${closed}-${pale}-${badge}`;
     const cached = this.spriteCache.get(key);
     if (cached) return cached;
 
-    const radius = detail.radius;
-    const size = (radius + MARKER_SPRITE_PADDING) * 2;
+    const radius = step / 5;
+    const look = markerLook(radius);
+    // Just enough margin for the ring and shadow. Zoomed out there are well over a
+    // thousand of these per frame, and blank margin costs as much as ink.
+    const badgeSize = badge ? radius * BADGE_SCALE : 0;
+    const size = Math.max(radius + look.stroke / 2 + look.shadowBlur + look.shadowY + 1, radius * 0.7 + badgeSize + 1) * 2;
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(size * dpr);
     canvas.height = Math.ceil(size * dpr);
     const ctx = canvas.getContext('2d');
     const center = size / 2;
 
-    ctx.scale(dpr, dpr);
-    if (detail.shadow) {
-      ctx.shadowColor = `rgba(20, 24, 30, ${detail.shadow.alpha})`;
-      ctx.shadowBlur = detail.shadow.blur;
-      ctx.shadowOffsetY = detail.shadow.y;
+    // Not plain `dpr`: the canvas is rounded up to whole pixels, and the sprite is
+    // later drawn at exactly `size`.
+    ctx.scale(canvas.width / size, canvas.height / size);
+    if (look.shadowAlpha) {
+      ctx.shadowColor = `rgba(20, 24, 30, ${look.shadowAlpha})`;
+      ctx.shadowBlur = look.shadowBlur;
+      ctx.shadowOffsetY = look.shadowY;
     }
     ctx.beginPath();
     ctx.arc(center, center, radius, 0, Math.PI * 2);
-    ctx.fillStyle = markerColor(priceRange);
+    ctx.fillStyle = closed ? closedColor(priceRange, dark) : markerColor(priceRange, dark);
     ctx.fill();
     ctx.shadowColor = 'transparent';
-    ctx.lineWidth = detail.strokeWidth;
-    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = look.stroke;
+    ctx.strokeStyle = this.inks.ring;
     ctx.stroke();
 
-    if (priceRange && detail.showPrice) {
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `800 ${priceRange.length >= 4 ? 7 : 8}px Inter, system-ui, sans-serif`;
+    if (priceRange && look.label) {
+      const fontSize = (priceRange.length >= 4 ? 0.7 : 0.8) * Math.min(radius, 12);
+      ctx.globalAlpha = look.label;
+      ctx.fillStyle = dark && priceRange === '$$$$' ? '#1c1c1e' : '#ffffff';
+      ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(priceRange, center, center + 0.5);
     }
+
+    // In a fan the dot has to stay solid, or its leg would show through it: wash it
+    // out with the ground colour instead of making it transparent.
+    if (pale) {
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.arc(center, center, radius, 0, Math.PI * 2);
+      ctx.fillStyle = this.inks.ring;
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    if (badgeSize >= 1) drawBadge(ctx, center + radius * 0.7, center - radius * 0.7, badgeSize, this.inks.ring);
 
     const sprite = { canvas, size };
     this.spriteCache.set(key, sprite);
@@ -303,322 +657,43 @@ export class MarkerRenderer {
     ctx.restore();
   }
 
-  // ---- Spiderfy ---------------------------------------------------------------
+  // ---- Interaction ------------------------------------------------------------
 
-  /** Screen position of a marker as drawn (base projection + ring offset). */
-  originPx(restaurant) {
-    const p = this.map.project([restaurant.lon, restaurant.lat]);
-    return { x: p.x + restaurant.offsetX, y: p.y + restaurant.offsetY };
-  }
-
-  /**
-   * The stack = markers whose drawn centres OVERLAP the seed on screen (within
-   * SPIDER_OVERLAP_PX), gathered non-transitively from the seed so a dense area
-   * never chains into one giant fan. Screen-space, so once you zoom in enough
-   * that markers separate, nothing overlaps and no fan opens. When more than
-   * SPIDER_MAX overlap, only the closest to the seed qualify.
-   */
-  buildCluster(seed) {
-    const { restaurants } = this.read();
-    const pool = this.lastVisible.length ? this.lastVisible : restaurants;
-    const seedPx = this.originPx(seed);
-    const near = [];
-    for (const restaurant of pool) {
-      const px = this.originPx(restaurant);
-      const distance = Math.hypot(px.x - seedPx.x, px.y - seedPx.y);
-      if (distance <= SPIDER_OVERLAP_PX) near.push({ restaurant, distance });
+  /** Non-mutating: the restaurant under a point (or null). A fanned dot is pressed
+   *  where it has moved to. */
+  hitTest(point, touch = false) {
+    if (!this.map) return null;
+    const extra = touch ? TOUCH_HIT_EXTRA : HIT_EXTRA;
+    const { selected } = this.read();
+    const candidates = [];
+    for (const { restaurant, x, y } of this.placeMarkers()) {
+      const distance = Math.hypot(point.x - x, point.y - y);
+      const radius = restaurant.id === selected?.id ? 17 : 13;
+      if (distance <= radius + extra) candidates.push({ restaurant, distance });
     }
-    if (!near.some((n) => n.restaurant.id === seed.id)) near.push({ restaurant: seed, distance: 0 });
-    // Closest to the seed qualify (cap), then a stable priced-first slot order.
-    near.sort((a, b) => {
-      if (Math.abs(a.distance - b.distance) > 0.5) return a.distance - b.distance;
+    candidates.sort((a, b) => {
+      const distanceDifference = a.distance - b.distance;
+      if (Math.abs(distanceDifference) > 4) return distanceDifference;
       return (
+        closedRank(this.statusOf(a.restaurant)) - closedRank(this.statusOf(b.restaurant)) ||
         markerPriority(b.restaurant) - markerPriority(a.restaurant) ||
+        distanceDifference ||
         String(a.restaurant.id).localeCompare(String(b.restaurant.id))
       );
     });
-    return near.slice(0, SPIDER_MAX).map((n) => n.restaurant);
-  }
-
-  /**
-   * Keep the fan in sync with the current selection. An OPEN fan is STATIC against
-   * SELECTION changes: if it already contains the selected restaurant, its member
-   * set is not rebuilt from a new seed (selecting another leg only moves the
-   * highlight — never re-anchors). It is NOT static against ZOOM: because this runs
-   * on moveend, an open fan is re-evaluated against the current zoom and legs that
-   * have separated from the anchor are pruned (see pruneSpider). A fan only
-   * (re)builds when a restaurant OUTSIDE the current fan is selected, and collapses
-   * when nothing stacked/close-zoom is selected.
-   */
-  syncSpider(selected) {
-    if (!this.map) return;
-    if (!selected || this.map.getZoom() < SPIDERFY_MIN_ZOOM) {
-      this.collapseSpider();
-      return;
-    }
-    if (this.spider && this.spider.members.some((m) => m.restaurant.id === selected.id)) {
-      this.pruneSpider(selected); // static set, but zooming in still drops legs that separated
-      return;
-    }
-    const cluster = this.buildCluster(selected);
-    if (cluster.length <= 1) {
-      this.collapseSpider();
-      return;
-    }
-    this.openSpider(cluster);
-  }
-
-  /**
-   * Re-evaluate an OPEN fan against the CURRENT zoom/filter and drop members that
-   * no longer belong: legs that have separated from the anchor on screen (they
-   * would no longer be stacked if there were no fan), and members a filter change
-   * has removed from the dataset. Zooming in spreads markers apart so this shrinks
-   * the fan; zooming out only brings members closer, so it never removes any on
-   * zoom-out and never re-adds pruned ones (the set only contracts until a new seed
-   * rebuilds it). Two members are always kept so the fan stays coherent: the anchor
-   * (members[0], the geometric reference) and the currently selected leg (so its
-   * highlight never detaches from the fan, and the membership check in syncSpider
-   * keeps routing here instead of thrashing into a rebuild). ≤1 survivor collapses
-   * the fan; survivors are re-laid onto a tighter even ring, snapped fully open in
-   * place (no re-bloom), following the map.
-   */
-  pruneSpider(selected) {
-    const spider = this.spider;
-    if (!spider || !this.map) return;
-    const selectedId = selected?.id;
-    const visibleIds = new Set(this.read().restaurants.map((r) => r.id)); // the current filtered set
-    // The anchor is the fan's geometric origin; if a filter removed it there is no
-    // valid reference left, so tear the fan down (a later selection rebuilds cleanly).
-    // Checked before the survivor pass so the anchor is never a lingering filtered-out leg.
-    if (!visibleIds.has(spider.members[0].restaurant.id)) {
-      this.collapseSpider();
-      return;
-    }
-    const anchorPx = this.originPx(spider.members[0].restaurant);
-    const survivors = spider.members.filter((m, i) => {
-      if (i === 0 || m.restaurant.id === selectedId) return true; // anchor (checked above) + highlighted leg: kept
-      if (!visibleIds.has(m.restaurant.id)) return false; // removed by a filter change
-      const px = this.originPx(m.restaurant);
-      return Math.hypot(px.x - anchorPx.x, px.y - anchorPx.y) <= SPIDER_OVERLAP_PX;
-    });
-    if (survivors.length === spider.members.length) return; // nothing changed — leave it be
-    if (survivors.length <= 1) {
-      this.collapseSpider();
-      return;
-    }
-    const origin = this.map.project(spider.anchorLngLat);
-    const slots = fanSlots(survivors.length);
-    survivors.forEach((m, i) => {
-      m.dx = slots[i].dx;
-      m.dy = slots[i].dy;
-    });
-    spider.members = survivors;
-    this.applyEdgeCorrection(spider.members, origin);
-    if (this.spiderFrame) cancelAnimationFrame(this.spiderFrame); // drop any in-flight bloom tick
-    this.spiderFrame = 0;
-    spider.phase = 'open'; // snap the tighter ring fully open in place rather than re-blooming
-    this.schedule();
-  }
-
-  openSpider(cluster) {
-    const origin = this.map.project([cluster[0].lon, cluster[0].lat]); // true coord, no offset
-    const slots = fanSlots(cluster.length);
-    // Store offsets from the origin (not absolute px) so the fan follows the map.
-    const members = cluster.map((restaurant, i) => ({ restaurant, dx: slots[i].dx, dy: slots[i].dy }));
-    this.applyEdgeCorrection(members, origin);
-
-    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    this.spider = {
-      members,
-      anchorLngLat: [cluster[0].lon, cluster[0].lat],
-      start: typeof performance !== 'undefined' ? performance.now() : 0,
-      dur: reduce ? 0 : SPIDER_MS,
-      phase: reduce ? 'open' : 'expanding'
-    };
-    this.spiderTick();
-  }
-
-  /** Nudge the whole constellation inward if any slot lands under an edge/topbar. */
-  applyEdgeCorrection(members, origin) {
-    const width = this.host?.clientWidth || 0;
-    const height = this.host?.clientHeight || 0;
-    if (!width || !height) return;
-    const margin = FULL_RADIUS + SPIDER_EDGE_PAD;
-    const padTop = margin + 56; // clear the top bar / search
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const m of members) {
-      const x = origin.x + m.dx;
-      const y = origin.y + m.dy;
-      minX = Math.min(minX, x);
-      maxX = Math.max(maxX, x);
-      minY = Math.min(minY, y);
-      maxY = Math.max(maxY, y);
-    }
-    let dx = 0;
-    let dy = 0;
-    if (minX - margin < 0) dx = margin - minX;
-    else if (maxX + margin > width) dx = width - margin - maxX;
-    if (minY - padTop < 0) dy = padTop - minY;
-    else if (maxY + margin > height) dy = height - margin - maxY;
-    if (dx || dy) for (const m of members) {
-      m.dx += dx;
-      m.dy += dy;
-    }
-  }
-
-  spiderTick() {
-    this.spiderFrame = 0;
-    this.draw();
-    const spider = this.spider;
-    if (!spider || spider.phase === 'open') return;
-    const now = typeof performance !== 'undefined' ? performance.now() : 0;
-    const progress = (now - spider.start) / Math.max(1, spider.dur);
-    if (progress >= 1) {
-      spider.phase = 'open';
-      this.draw();
-      return;
-    }
-    if (typeof requestAnimationFrame !== 'undefined') {
-      this.spiderFrame = requestAnimationFrame(() => this.spiderTick());
-    }
-  }
-
-  drawSpider(ctx, z, selectedId) {
-    const spider = this.spider;
-    if (!spider || !this.map) return;
-    const now = typeof performance !== 'undefined' ? performance.now() : 0;
-    // 'open' means fully expanded regardless of the (possibly stale) start time —
-    // so a pruned fan snapped open in place never renders at a partial radius.
-    const progress = spider.phase === 'open' ? 1 : clamp((now - spider.start) / Math.max(1, spider.dur), 0, 1);
-    const origin = this.map.project(spider.anchorLngLat);
-    const n = spider.members.length;
-    // Scale the per-member stagger down for large fans so the last still finishes.
-    const stagger = Math.min(SPIDER_STAGGER, 0.4 / Math.max(1, n - 1));
-    const denom = Math.max(0.2, 1 - (n - 1) * stagger);
-
-    const placed = spider.members.map((m, i) => {
-      const raw = clamp((progress - i * stagger) / denom, 0, 1);
-      const ease = easeOutCubic(raw);
-      return {
-        member: m,
-        ease,
-        cx: origin.x + m.dx * ease,
-        cy: origin.y + m.dy * ease
-      };
-    });
-
-    // Legs first (under the dots).
-    ctx.save();
-    ctx.lineCap = 'round';
-    for (const p of placed) {
-      ctx.globalAlpha = p.ease;
-      ctx.beginPath();
-      ctx.moveTo(origin.x, origin.y);
-      ctx.lineTo(p.cx, p.cy);
-      ctx.strokeStyle = 'rgba(27, 31, 28, 0.30)';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(origin.x, origin.y);
-      ctx.lineTo(p.cx, p.cy);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Origin hub.
-    ctx.beginPath();
-    ctx.arc(origin.x, origin.y, 3, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(27, 31, 28, 0.5)';
-    ctx.fill();
-
-    // Non-selected dots slightly faded so the opaque selected member, drawn last
-    // on top, stands out.
-    const detailZoom = Math.max(z, FULL_MARKER_ZOOM);
-    let selectedPlacement = null;
-    ctx.save();
-    for (const p of placed) {
-      if (p.member.restaurant.id === selectedId) {
-        selectedPlacement = p;
-        continue;
-      }
-      ctx.globalAlpha = SPIDER_MEMBER_OPACITY * p.ease;
-      const sprite = this.getSprite(p.member.restaurant.priceRange, false, detailZoom);
-      ctx.drawImage(sprite.canvas, p.cx - sprite.size / 2, p.cy - sprite.size / 2, sprite.size, sprite.size);
-    }
-    ctx.restore();
-    if (selectedPlacement) {
-      const sprite = this.getSprite(selectedPlacement.member.restaurant.priceRange, true, detailZoom);
-      ctx.drawImage(
-        sprite.canvas,
-        selectedPlacement.cx - sprite.size / 2,
-        selectedPlacement.cy - sprite.size / 2,
-        sprite.size,
-        sprite.size
-      );
-    }
-  }
-
-  /** Nearest fanned member under a point (or null). Follows the map via the origin. */
-  hitSpider(point, touch = false) {
-    if (!this.spider || !this.map) return null;
-    const origin = this.map.project(this.spider.anchorLngLat);
-    const extra = touch ? TOUCH_HIT_EXTRA : HIT_EXTRA;
-    let best = null;
-    let bestDistance = Infinity;
-    for (const m of this.spider.members) {
-      const x = origin.x + m.dx;
-      const y = origin.y + m.dy;
-      const distance = Math.hypot(point.x - x, point.y - y);
-      if (distance <= FULL_RADIUS + extra && distance < bestDistance) {
-        bestDistance = distance;
-        best = m.restaurant;
-      }
-    }
-    return best;
-  }
-
-  // ---- Interaction ------------------------------------------------------------
-
-  /**
-   * Non-mutating: the restaurant under a point (or null). Spider-aware so the
-   * cursor tracks fanned targets; never opens/closes the fan. Used for hover.
-   */
-  hitTest(point, touch = false) {
-    if (!this.map) return null;
-    if (this.spider) return this.hitSpider(point, touch);
-    const { restaurants, selectedId } = this.read();
-    const extra = touch ? TOUCH_HIT_EXTRA : HIT_EXTRA;
-    const candidates = candidatesAt(this.map, restaurants, selectedId, point, extra);
-    return candidates.length ? candidates[0].restaurant : null;
+    return candidates[0]?.restaurant ?? null;
   }
 
   /**
    * Resolve a tap/click into a selection. Returns:
-   *  - { type: 'select', restaurant }  → open its details (the fan, if any, is
-   *      opened/closed by syncSpider() reacting to the new selection)
+   *  - { type: 'select', restaurant }  → open its details (its fan follows)
    *  - { type: 'lines' }               → show the rail/tube lines popup
    *
-   * No camera moves and no clustering happen here — clicking never zooms, and a
-   * far-zoom tap just selects the nearest marker.
+   * Clicking never zooms: a far-zoom tap just selects the nearest marker.
    */
   activate(point, { touch = false } = {}) {
     if (!this.map) return null;
-    const extra = touch ? TOUCH_HIT_EXTRA : HIT_EXTRA;
-
-    // An open fan owns taps that land on its legs.
-    if (this.spider) {
-      const hit = this.hitSpider(point, touch);
-      if (hit) return { type: 'select', restaurant: hit };
-    }
-
-    const { restaurants, selectedId } = this.read();
-    const candidates = candidatesAt(this.map, restaurants, selectedId, point, extra);
-    if (!candidates.length) return { type: 'lines' };
-    return { type: 'select', restaurant: candidates[0].restaurant };
+    const restaurant = this.hitTest(point, touch);
+    return restaurant ? { type: 'select', restaurant } : { type: 'lines' };
   }
 }

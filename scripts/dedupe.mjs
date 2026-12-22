@@ -24,18 +24,22 @@
 //      entry wins the primary display fields.
 //
 // Usage: node scripts/dedupe.mjs [--in FILE] [--out FILE] [--write]
-//   default in:  static/data/restaurants.raw.json
+//   default in:  data/restaurants.raw.json
 //   default out: static/data/restaurants.json
 //   without --write it is a dry run (report only, no file written)
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { bookingLinks } from './booking.mjs';
+import { indexStatus, placeFor, statusFields } from './place-status.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
   const i = args.indexOf(name);
   return i !== -1 && args[i + 1] ? args[i + 1] : fallback;
 };
-const IN = flag('--in', 'static/data/restaurants.raw.json');
+const IN = flag('--in', 'data/restaurants.raw.json');
+const STATUS = flag('--status', 'data/place-status.json');
 const OUT = flag('--out', 'static/data/restaurants.json');
 const write = args.includes('--write');
 
@@ -49,6 +53,9 @@ const SUBSET_METERS = 60; // subset-name recall pass only merges within this tig
 
 // ---- name normalisation ------------------------------------------------------
 const stripAccents = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+/** One guide titles its entries "The Dua-approved one — Berenjak": keep the restaurant. */
+const dropTheme = (rawName) => String(rawName || '').replace(/^The\s.+?\sone\s+—\s+/i, '');
 
 /** The underlying restaurant name (drop "Dish @ / at Restaurant" framing).
  *  NB: no dash split — "Elliot's - Hackney" is Restaurant-then-Location, so a
@@ -134,6 +141,9 @@ function mergeSamePostcode(clusters) {
   });
   return [...grouped.values()];
 }
+
+/** Eater's tips, which only the 38-best entries carry. */
+const TIPS = ['openFor', 'bestFor', 'mustTryDish', 'knowBeforeYouGo', 'outdoorSeating', 'additionalLocationNotes'];
 
 const priced = (r) => Boolean(r.priceRange);
 const cleanName = (r) => !/\s+@\s+|\s+at\s+/i.test(r.name || ''); // a standalone name
@@ -272,8 +282,17 @@ function mergeCluster(cluster) {
   // Distinct action targets — the UI shows a picker when there's more than one.
   const websiteUrls = uniqUrls(cluster.map((e) => e.websiteUrl));
   const phones = uniqVals(cluster.map((e) => e.phone));
+  const bookings = bookingLinks(ordered);
+  const tips = {};
+  for (const key of TIPS) {
+    const value = firstNonEmpty(ordered, key);
+    if (value) tips[key] = String(value).trim().replace(/^[a-z]/, (letter) => letter.toUpperCase());
+  }
+  // Links shared before these entries were merged point at any of their ids.
+  const aliases = cluster.map((e) => e.id).filter((id) => id !== primary.id);
   return {
     id: primary.id,
+    ...(aliases.length ? { aliases } : {}),
     name,
     namePre: pre, // dish prefix — smaller/lighter
     nameCore: core, // simplest restaurant name — bold
@@ -286,6 +305,9 @@ function mergeCluster(cluster) {
     phones,
     websiteUrl: websiteUrls[0] || '',
     websiteUrls,
+    ...(bookings.length ? { bookings } : {}),
+    ...tips,
+    ...statusFields(placeFor(placeStatus, cluster.map((e) => e.id))),
     googleMapsUrl: primary.googleMapsUrl || firstNonEmpty(cluster, 'googleMapsUrl'),
     entryUrl: primary.entryUrl,
     pageTitle: primary.pageTitle,
@@ -301,7 +323,9 @@ if (!existsSync(IN)) {
   process.exit(1);
 }
 const payload = JSON.parse(readFileSync(IN, 'utf8'));
-const raw = (payload.restaurants || []).map((r) => ({ ...r, lat: Number(r.lat), lon: Number(r.lon) }));
+if (!existsSync(STATUS)) console.warn(`[dedupe] ${STATUS} not found: every restaurant will show as open, hours unknown`);
+const placeStatus = indexStatus(existsSync(STATUS) ? JSON.parse(readFileSync(STATUS, 'utf8')) : null);
+const raw = (payload.restaurants || []).map((r) => ({ ...r, name: dropTheme(r.name), lat: Number(r.lat), lon: Number(r.lon) }));
 
 // 1–2: base-name groups → geographic clusters.
 const byName = new Map();
@@ -364,6 +388,10 @@ const multiSource = merged.filter((r) => r.sources.length > 1).length;
 console.log(`raw entries:      ${raw.length}`);
 console.log(`deduped records:  ${merged.length}  (removed ${raw.length - merged.length})`);
 console.log(`multi-source:     ${multiSource} records merged from >1 guide  (+${subsetMerges} via subset pass)`);
+console.log(
+  `closed:           ${merged.filter((r) => r.closed === 'permanent').length} for good, ${merged.filter((r) => r.closed === 'temporary').length} for now; hours known for ${merged.filter((r) => r.hours).length}`
+);
+console.log(`bookable:         ${merged.filter((r) => r.bookings).length}  (${merged.filter((r) => r.bookings?.length > 1).length} with more than one booking link)`);
 const biggest = [...merged].sort((a, b) => b.sources.length - a.sources.length).slice(0, 10);
 console.log('\nlargest merges:');
 for (const r of biggest) {
@@ -376,6 +404,7 @@ if (write) {
     restaurants: merged,
     stats: { ...(payload.stats || {}), entryCount: raw.length, restaurantCount: merged.length }
   };
+  mkdirSync(dirname(OUT), { recursive: true });
   writeFileSync(OUT, JSON.stringify(out));
   console.log(`\nwrote ${merged.length} records to ${OUT}`);
 } else {

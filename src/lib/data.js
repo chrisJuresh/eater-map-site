@@ -7,7 +7,8 @@
 export function markerOffset(index, count) {
   if (count <= 1) return { x: 0, y: 0 };
   const ring = Math.floor(index / 8) + 1;
-  const angle = ((index % 8) / 8) * Math.PI * 2;
+  const inRing = Math.min(8, count - Math.floor(index / 8) * 8); // spread evenly: a pair sits opposite
+  const angle = ((index % 8) / inRing) * Math.PI * 2;
   const radius = Math.min(24, 6 + ring * 5);
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
 }
@@ -34,12 +35,12 @@ export function annotateRestaurants(items) {
       lon: Number(item.lon),
       offsetX: offset.x,
       offsetY: offset.y,
-      searchText: [item.name, item.address, item.priceRange, item.openFor, item.bestFor, ...descriptionTexts, ...sourceTitles]
+      searchText: [item.name, item.nowCalled, item.address, item.priceRange, item.openFor, item.bestFor, ...descriptionTexts, ...sourceTitles]
         .filter(Boolean)
         .join(' ')
         .toLowerCase(),
       // Ranking only: which part of searchText a query hit.
-      nameText: String(item.name || '').toLowerCase(),
+      nameText: [item.name, item.nowCalled].filter(Boolean).join(' ').toLowerCase(),
       guideText: sourceTitles.filter(Boolean).join(' ').toLowerCase()
     };
   });
@@ -57,15 +58,22 @@ export function filterRestaurants(restaurants, searchText, priceFilter) {
 /**
  * Order matches for the capped search dropdown: name hits, then restaurants
  * from a guide whose title matches ("chinese" → every restaurant in a Chinese
- * guide), then hits elsewhere in the text. Stable within each tier.
+ * guide), then hits elsewhere in the text. Within each tier closed restaurants
+ * come last, and only within it: a restaurant searched for by name must turn up
+ * however closed it is. Otherwise stable.
+ *
+ * @param {(restaurant: any) => number} [closedness] see `closedRank`
  */
-export function rankSearchResults(restaurants, searchText) {
+export function rankSearchResults(restaurants, searchText, closedness = () => 0) {
   const tier = (r) => (r.nameText.includes(searchText) ? 0 : r.guideText.includes(searchText) ? 1 : 2);
   return restaurants
-    .map((restaurant) => ({ restaurant, tier: tier(restaurant) }))
-    .sort((a, b) => a.tier - b.tier)
+    .map((restaurant) => ({ restaurant, tier: tier(restaurant), closed: closedness(restaurant) }))
+    .sort((a, b) => a.tier - b.tier || a.closed - b.closed)
     .map(({ restaurant }) => restaurant);
 }
+
+/** Sort key for an opening status: open, then closed, then shut for good. */
+export const closedRank = (status) => (status?.state === 'gone' ? 2 : status?.faded ? 1 : 0);
 
 /** Great-circle distance in metres (for the in-view list's distance sort). */
 export function distanceMeters(a, b) {
@@ -76,12 +84,6 @@ export function distanceMeters(a, b) {
   const lb = (b.lat * Math.PI) / 180;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(la) * Math.cos(lb) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
-}
-
-export function formatDistance(meters) {
-  if (!Number.isFinite(meters)) return '';
-  if (meters < 950) return `${Math.round(meters / 10) * 10} m`;
-  return `${(meters / 1000).toFixed(meters < 9500 ? 1 : 0)} km`;
 }
 
 export async function loadRestaurants(fetchFn = fetch) {

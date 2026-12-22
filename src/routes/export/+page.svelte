@@ -38,6 +38,9 @@
   /** For opening the page by hand. The Portfolio passes all of these. */
   const DEFAULTS = { restaurant: 'Bar Italia', offline: 'ready' };
 
+  // The cards are vendored in their light colours, whatever this machine is set to.
+  if (DEV) document.documentElement.dataset.theme = 'light';
+
   const app = new AppState();
 
   let mounted = $state(false);
@@ -168,7 +171,7 @@
 
   {#if mounted}
     <div class="stage" bind:this={stages.search}><TopBar {app} onGoToSearch={() => {}} onInstall={() => {}} /></div>
-    <div class="stage" bind:this={stages.lines}><LinesPopup {app} /></div>
+    <div class="stage" bind:this={stages.lines}><LinesPopup {app} docked={false} /></div>
     <div class="stage" bind:this={stages.details}><Sidebar {app} onSelectFromList={() => {}} /></div>
   {/if}
 {/if}

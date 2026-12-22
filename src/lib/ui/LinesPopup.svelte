@@ -1,13 +1,24 @@
 <script>
   /** "What can I get from here?" — the stations within a walk of the popup's
    *  root (a selected restaurant, or the point tapped on the rail network),
-   *  each headed by its walk time and followed by the lines that serve it. */
-  import { POPUP_EDGE_PAD, clamp } from '../constants.js';
+   *  each headed by its walk time and followed by the lines that serve it.
+   *
+   *  Two shapes. With room to spare it is a pane beside its root, riding the map.
+   *  On a phone (`docked`) it is one scrolling strip above the details sheet: a
+   *  pane that size always covered dots you might be reaching for. */
+  import { fade } from 'svelte/transition';
+  import { POPUP_EDGE_PAD, POPUP_FADE_MS, POPUP_GAP, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, clamp } from '../constants.js';
+  import { lineColorOnDark } from '../theme.js';
   import StationGlyph from './StationGlyph.svelte';
 
-  let { app } = $props();
+  let { app, docked: forced = undefined } = $props();
 
-  const popup = $derived(app.activeLines);
+  const docked = $derived(forced ?? app.mobileLayout);
+  const popup = $derived(docked && !app.stationsDocked ? null : app.activeLines);
+  const gapX = $derived(popup?.gapX ?? POPUP_GAP);
+  // A new root is a new pane: the old one fades where it stood and the next fades
+  // in at its own place, so nothing is ever seen to jump.
+  const rootKey = $derived(popup ? `${popup.lng},${popup.lat}` : '');
 
   let el = $state(null);
   let nudge = $state({ x: 0, y: 0 });
@@ -33,11 +44,12 @@
   // pane by a few px at the moment it is placed, it does not follow it around.
   $effect(() => {
     const p = popup;
-    if (!p || !el || !p.inBand) {
+    if (docked || !p || !el || !p.inBand) {
       nudge = { x: 0, y: 0 };
       fitted = '';
       return;
     }
+    if (el.dataset.root !== rootKey) return; // still the outgoing pane: measure the new one
     if (fitted === fitKey) return; // riding: hold the fit already taken
     fitted = fitKey;
     if (measured.key !== sizeKey) {
@@ -47,8 +59,8 @@
     const top = app.mapBandTop;
     const bottom = app.mapBandBottom || p.h;
     // Where the anchored styles put it, before this nudge.
-    const left = p.flipX ? p.x - 14 - width : p.x + 14;
-    const y = p.flipY ? p.y - 14 - height : p.y + 14;
+    const left = p.flipX ? p.x - gapX - width : p.x + gapX;
+    const y = p.flipY ? p.y - POPUP_GAP - height : p.y + POPUP_GAP;
     nudge = {
       x: clamp(left, POPUP_EDGE_PAD, Math.max(POPUP_EDGE_PAD, p.w - POPUP_EDGE_PAD - width)) - left,
       y: clamp(y, top + POPUP_EDGE_PAD, Math.max(top + POPUP_EDGE_PAD, bottom - POPUP_EDGE_PAD - height)) - y
@@ -56,39 +68,60 @@
   });
 </script>
 
-{#if popup}
-  <div
-    class="lines-popup"
-    bind:this={el}
-    style={`${popup.flipX ? `right: ${popup.w - popup.x}px;` : `left: ${popup.x}px;`} ${popup.flipY ? `bottom: ${popup.h - popup.y}px;` : `top: ${popup.y}px;`} transform: translate(${(popup.flipX ? -14 : 14) + nudge.x}px, ${(popup.flipY ? -14 : 14) + nudge.y}px);`}
-    aria-hidden="true"
-  >
-    {#if popup.title}
-      <span class="root">
-        <!-- The same glyph as the control that silences the pane, so the button
-             and what it hides are visibly the same thing. Grey with the caption:
-             it labels the column of times, it does not announce itself. -->
-        <StationGlyph size={13} />
-        <span class="root-name">{popup.title}</span>
+{#snippet stationList(stations)}
+  {#each stations as station}
+    <div class="station">
+      <span class="station-head">
+        <span class="station-name">{station.name}</span>
+        <span class="walk">{station.minutes} min</span>
       </span>
-    {/if}
-    {#each popup.stations as station}
-      <div class="station">
-        <span class="station-head">
-          <span class="station-name">{station.name}</span>
-          <span class="walk">{station.minutes} min</span>
+      <span class="lines">
+        {#each station.lines as line}
+          <span class="line-chip">
+            <span class="line-swatch" style={`background: ${app.dark ? lineColorOnDark(line.color) : line.color};`}></span>
+            {line.name}
+          </span>
+        {/each}
+      </span>
+    </div>
+  {/each}
+{/snippet}
+
+{#if popup && docked}
+  <!-- Keyed on the root, so a new place starts from its nearest station again. -->
+  {#key rootKey}
+    <div
+      class="lines-dock"
+      role="group"
+      aria-label="Nearby stations"
+      style={`height: ${STATION_DOCK_HEIGHT}px; ${app.detailsSheetTop ? `top: ${app.detailsSheetTop - STATION_DOCK_HEIGHT - STATION_DOCK_GAP}px;` : ''}`}
+    >
+      <StationGlyph size={15} />
+      {@render stationList(popup.stations)}
+    </div>
+  {/key}
+{:else if popup}
+  {#key rootKey}
+    <div
+      class="lines-popup"
+      data-root={rootKey}
+      transition:fade|global={{ duration: POPUP_FADE_MS }}
+      bind:this={el}
+      style={`${popup.flipX ? `right: ${popup.w - popup.x}px;` : `left: ${popup.x}px;`} ${popup.flipY ? `bottom: ${popup.h - popup.y}px;` : `top: ${popup.y}px;`} transform: translate(${(popup.flipX ? -gapX : gapX) + nudge.x}px, ${(popup.flipY ? -POPUP_GAP : POPUP_GAP) + nudge.y}px);`}
+      aria-hidden="true"
+    >
+      {#if popup.title}
+        <span class="root">
+          <!-- The same glyph as the control that silences the pane, so the button
+               and what it hides are visibly the same thing. Grey with the caption:
+               it labels the column of times, it does not announce itself. -->
+          <StationGlyph size={13} />
+          <span class="root-name">{popup.title}</span>
         </span>
-        <span class="lines">
-          {#each station.lines as line}
-            <span class="line-chip">
-              <span class="line-swatch" style={`background: ${line.color};`}></span>
-              {line.name}
-            </span>
-          {/each}
-        </span>
-      </div>
-    {/each}
-  </div>
+      {/if}
+      {@render stationList(popup.stations)}
+    </div>
+  {/key}
 {/if}
 
 <style>
@@ -126,6 +159,56 @@
     font-size: 13px;
     font-weight: 500;
     color: var(--label);
+  }
+
+  /* The strip. Chrome rather than map furniture: it takes its own touches (it
+     scrolls sideways) and holds still while the map moves behind it. With no sheet
+     to stand on it sits above the bottom controls and the attribution. */
+  .lines-dock {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) * 2 + 16px);
+    z-index: 9;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 14px;
+    border-radius: var(--r-menu);
+    background: var(--glass);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+    box-shadow: var(--glass-rim), var(--elev-1);
+    color: var(--label);
+    font-size: 13px;
+    font-weight: 500;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    touch-action: pan-x;
+  }
+
+  .lines-dock::-webkit-scrollbar {
+    display: none;
+  }
+
+  .lines-dock > :global(svg) {
+    flex: 0 0 auto;
+    color: var(--label-secondary);
+  }
+
+  .lines-dock .station {
+    flex: 0 0 auto;
+    max-width: none;
+  }
+
+  .lines-dock .station + .station {
+    padding-left: 14px;
+    border-left: 0.5px solid var(--separator-strong);
+  }
+
+  .lines-dock .lines {
+    flex-wrap: nowrap;
   }
 
   /* What the list is measured from, when that is a place with a name (a selected
@@ -223,6 +306,6 @@
     width: 12px;
     height: 4px;
     border-radius: var(--r-full);
-    box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+    box-shadow: 0 0 0 0.5px var(--swatch-ring);
   }
 </style>

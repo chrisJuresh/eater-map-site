@@ -1,11 +1,13 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import maplibregl from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
   import { Protocol } from 'pmtiles';
   import {
+    BOTTOM_CONTROLS,
     GB_FIT_BOUNDS,
     HOME_VIEW_PADDING,
+    HOVER_HOLD_PX,
     JUMP_MARKER_TOP_GAP,
     LINES_HIT_PX,
     LOCATION_ZOOM,
@@ -15,10 +17,12 @@
     MIN_ZOOM_ONLINE,
     OFFLINE_MAX_BOUNDS,
     ONLINE_TILE_URL,
+    POPUP_GAP,
     SEARCH_ZOOM,
     clamp
   } from '../constants.js';
   import { buildLocalStyle, buildOnlineStyle, LINE_QUERY_LAYERS, STATION_LAYER } from './style.js';
+  import { createHoverIntent } from './hoverIntent.js';
   import { MarkerRenderer } from './markers.js';
   import { loadStations, stationsNow, stationsWithin } from '../stations.js';
 
@@ -40,8 +44,12 @@
   let homeViewApplied = false;
   let mapWasInteractedWith = false;
   let styleMode = ''; // 'online' | 'local'
+  let styleDark = false; // the theme the current style was built for
   let settleFrame = 0;
   let userMove = false; // is the camera moving in the user's hands, or under ours?
+  let keepClear = false; // hold the selection clear of the chrome until the user moves the map
+  let sliding = false; // …by a slide that is under way
+  let hover; // when the cursor gets to open the stations pane (see hoverIntent.js)
   let popupFit = 0; // generation of the popups' placement decision
 
   onMount(() => {
@@ -61,6 +69,7 @@
 
     const startOnline = app.online && Boolean(ONLINE_TILE_URL);
     styleMode = startOnline ? 'online' : 'local';
+    styleDark = app.dark;
     if (initialView) {
       // A shared/deep-linked view wins over the automatic home/location view.
       homeViewApplied = true;
@@ -68,7 +77,7 @@
     }
     map = new maplibregl.Map({
       container: mapEl,
-      style: startOnline ? buildOnlineStyle() : buildLocalStyle(),
+      style: startOnline ? buildOnlineStyle(app.dark) : buildLocalStyle(app.dark),
       center: initialView
         ? [initialView.lon, initialView.lat]
         : [(LONDON_BOUNDS.minLon + LONDON_BOUNDS.maxLon) / 2, (LONDON_BOUNDS.minLat + LONDON_BOUNDS.maxLat) / 2],
@@ -87,17 +96,28 @@
       map,
       canvas: markerCanvas,
       host: mapEl,
-      read: () => ({ restaurants: app.filtered, selectedId: app.selected?.id, userLocation: app.userLocation }),
+      read: () => ({
+        restaurants: app.filtered,
+        statuses: app.statuses,
+        selected: app.selected,
+        userLocation: app.userLocation,
+        dark: app.dark,
+        // Docked, the stations no longer sit at the point they are measured from,
+        // so that point gets a mark of its own.
+        root: app.stationsDocked ? app.linesPopup : null
+      }),
       onVisibleCount: (count) => {
         if (app.visibleMarkerCount !== count) app.visibleMarkerCount = count;
       }
     });
 
     map.on('error', (event) => console.error('MapLibre error:', event.error?.message || event.error));
-    map.on('load', () => {
+    // Not 'load': that waits for every tile, and on a poor connection can wait until
+    // the map is next moved. The dots need none of them.
+    map.once('style.load', () => {
       mapReady = true;
       if (styleMode === 'local') updateOfflineMinZoom();
-      // A cached geolocation fix can arrive before 'load' (setLocationView is a
+      // A cached geolocation fix can arrive before this (setLocationView is a
       // no-op until mapReady) — apply it now instead of stranding the default view.
       if (app.userLocation && !homeViewApplied && !mapWasInteractedWith) setLocationView(app.userLocation);
       else applyFallbackHomeView();
@@ -108,14 +128,17 @@
     map.on('move', () => {
       renderer.schedule();
       // The popups are pinned to a place on the map, so re-project them every
-      // frame of the camera move. (A desktop drag also fires mousemove, which
-      // re-reads the point under the cursor and wins — as hover should.)
+      // frame of the camera move.
       replacePopups();
     });
+    // The map has just painted this camera: put the dots on the same frame.
+    map.on('render', () => renderer.flush());
     map.on('moveend', () => {
+      sliding = false;
       renderer.schedule();
       settleSoon();
-      renderer.syncSpider(app.selected); // open/close the fan as the zoom gate is crossed
+      // A fan that opened or closed on the way needs a different berth.
+      if (app.selectionLines && fanKey() !== app.selectionLines.fanKey) app.selectionLines = placePopup(app.selectionLines);
       const center = map.getCenter();
       onViewChange?.({ zoom: map.getZoom(), lat: center.lat, lon: center.lng });
     });
@@ -124,7 +147,10 @@
       // A move with an originalEvent is a drag, a pinch or a wheel: the user's
       // hands, so the open popups ride rather than re-fit until it ends.
       userMove = Boolean(event.originalEvent);
-      if (event.originalEvent) mapWasInteractedWith = true;
+      if (event.originalEvent) {
+        mapWasInteractedWith = true;
+        keepClear = false;
+      }
     });
     // The popup is rooted where the tap landed: on the restaurant if one was
     // selected, otherwise on the point itself when that point is on the rail
@@ -132,20 +158,31 @@
     // selection owns the root. (The popup is pointer-events:none, so it never
     // eats the next tap.)
     map.on('click', (event) => {
+      const hovered = app.pinnedLines ? null : app.hoverLines;
+      hover.clear();
       const action = renderer.activate(event.point, { touch: isTouch(event) });
       if (action?.type === 'select') {
         app.linesPopup = null;
         app.select(action.restaurant);
+        revealSelection();
         return;
       }
-      app.linesPopup = railUnder(event.point) ? stationsPopupAt(event.point) : null;
+      // Pressing the line whose stations are already showing keeps that pane,
+      // rather than swapping it for one a few px away.
+      const keep = hovered && Math.hypot(hovered.x - event.point.x, hovered.y - event.point.y) <= HOVER_HOLD_PX;
+      app.linesPopup = railUnder(event.point) ? (keep ? hovered : stationsPopupAt(event.point)) : null;
     });
-    // Desktop hover: the stations around whatever the cursor is over (touch
-    // devices rely on the tap above). hitTest is non-mutating, so hovering never
-    // disturbs the tap-cycle state.
+    // Desktop hover: the stations around wherever the cursor rests, until a press
+    // pins some (touch devices rely on the tap above). hitTest is non-mutating, so
+    // hovering never disturbs the tap-cycle state.
+    hover = createHoverIntent({
+      root: () => app.hoverLines,
+      show: (point) => (app.hoverLines = stationsPopupAt(point)),
+      hide: () => (app.hoverLines = null)
+    });
     map.on('touchstart', () => {
       touchSyntheticMove = true;
-      app.hoverLines = null; // the tap owns the popup from here
+      hover.clear(); // the tap owns the popup from here
     });
     map.on('mousemove', (event) => {
       if (!canHover) return;
@@ -153,14 +190,22 @@
         touchSyntheticMove = false;
         return;
       }
+      // Dragging the map: the pane rides along with it.
+      if (event.originalEvent.buttons) {
+        hover.hold();
+        return;
+      }
       // A restaurant and a line can share a point, and one must not hide the
-      // other: rail under the cursor opens the popup either way.
+      // other: rail under the cursor counts either way.
       const overRestaurant = Boolean(renderer.hitTest(event.point));
-      const overRail = railUnder(event.point);
-      app.hoverLines = overRail ? stationsPopupAt(event.point) : null;
+      // Not over an open fan, though: there the cursor is choosing between dots,
+      // and a pane opening beside it would cover the ones it is choosing from.
+      const overRail = !(renderer.isFanOpen() && overRestaurant) && railUnder(event.point);
+      if (app.pinnedLines) hover.clear();
+      else hover.move(event.point, overRail);
       map.getCanvas().style.cursor = overRestaurant || overRail ? 'pointer' : '';
     });
-    map.on('mouseout', () => (app.hoverLines = null));
+    map.on('mouseout', () => hover.leave());
 
     resizeObserver = new ResizeObserver(() => {
       map?.resize();
@@ -178,6 +223,7 @@
     locate();
 
     return () => {
+      hover.hold();
       resizeObserver?.disconnect();
       stopLocationTracking();
       if (settleFrame) cancelAnimationFrame(settleFrame);
@@ -187,9 +233,10 @@
     };
   });
 
-  // Redraw when the filtered set, selection, or user location changes.
+  // Redraw when the filtered set, what is open, selection, or user location changes.
   $effect(() => {
     app.filtered;
+    app.statuses;
     app.selected;
     app.userLocation;
     if (mapReady) {
@@ -198,40 +245,54 @@
     }
   });
 
+  // The chrome can take more of the map after the slide was worked out: the
+  // stations arrive late on a slow connection, or a taller sheet opens.
+  $effect(() => {
+    app.mapBandTop;
+    app.mapBandBottom;
+    if (keepClear && app.selected) revealSelection();
+  });
+
+  // The mark at a tapped point comes and goes with its stations.
+  $effect(() => {
+    app.linesPopup;
+    app.stationsDocked;
+    if (mapReady) renderer?.schedule();
+  });
+
   // A selected restaurant roots the popup on itself: the stations you could walk
   // to from its door, with what runs from each. Re-derived on every selection
   // change, and again once the station list has actually loaded.
   $effect(() => {
     const restaurant = app.selected;
     stationsLoaded;
+    app.mapBandTop; // the room it is fitted into
+    app.mapBandBottom;
     if (!mapReady) return;
-    app.selectionLines =
+    app.selectionLines = untrack(() =>
       restaurant && Number.isFinite(restaurant.lat) && Number.isFinite(restaurant.lon)
         ? stationsPopup({ lng: restaurant.lon, lat: restaurant.lat, title: restaurant.nameCore || restaurant.name })
-        : null;
+        : null
+    );
   });
 
-  // Keep the fan in sync with the selection: a stacked selection at close zoom is
-  // always shown fanned; anything else collapses it. Idempotent, so re-selecting a
-  // member of the same stack keeps the fan open (no re-animate).
-  $effect(() => {
-    app.filtered;
-    app.selected;
-    if (mapReady) renderer?.syncSpider(app.selected);
-  });
-
-  // Swap basemap when connectivity changes (after initial mount).
+  // Swap basemap when connectivity or the theme changes (after initial mount).
   $effect(() => {
     const wantOnline = app.online && Boolean(ONLINE_TILE_URL);
     const wantMode = wantOnline ? 'online' : 'local';
-    if (!map || !styleMode || wantMode === styleMode) return;
+    const dark = app.dark;
+    if (!map || !styleMode || (wantMode === styleMode && dark === styleDark)) return;
+    const sameMode = wantMode === styleMode;
     styleMode = wantMode;
-    if (wantOnline) {
+    styleDark = dark;
+    if (sameMode) {
+      map.setStyle(wantOnline ? buildOnlineStyle(dark) : buildLocalStyle(dark));
+    } else if (wantOnline) {
       map.setMaxBounds(null);
       map.setMinZoom(MIN_ZOOM_ONLINE);
-      map.setStyle(buildOnlineStyle());
+      map.setStyle(buildOnlineStyle(dark));
     } else {
-      map.setStyle(buildLocalStyle());
+      map.setStyle(buildLocalStyle(dark));
       map.setMaxBounds(OFFLINE_MAX_BOUNDS);
       updateOfflineMinZoom();
     }
@@ -317,8 +378,29 @@
     const height = 16 + (entry.title ? 14 : 0) + entry.stations.length * 44;
     const inBand = x >= 0 && x <= w && y >= band.top && y <= band.bottom;
     popupFit += 1;
-    return { ...entry, x, y, w, h, inBand, fit: popupFit, flipX: x > w - 272, flipY: inBand && y > band.bottom - height };
+    // Beside the whole fan rather than beside the dot, or it covers the fan.
+    const isSelection = app.selected && entry.lng === app.selected.lon && entry.lat === app.selected.lat;
+    const box = isSelection ? renderer?.selectionBox() : null;
+    const fan = renderer?.isFanOpen() ? box : null;
+    const flipX = x > w - 272 || Boolean(fan && w - fan.right < 272 && fan.left > w - fan.right);
+    const gapX = fan ? Math.max(POPUP_GAP, flipX ? x - fan.left : fan.right - x) : POPUP_GAP;
+    return {
+      ...entry,
+      x,
+      y,
+      w,
+      h,
+      gapX,
+      inBand,
+      fanKey: fanKey(),
+      fit: popupFit,
+      flipX,
+      flipY: inBand && y > band.bottom - height
+    };
   }
+
+  // Which fan a popup was placed around.
+  const fanKey = () => renderer?.fan?.anchor.id ?? null;
 
   // Same pane, new anchor: re-project it and change nothing else, so it rides the
   // map rigidly. A viewport that changed shape is not a ride — re-decide there.
@@ -359,15 +441,52 @@
     homeViewApplied = true;
   }
 
+  // After a tap or a zoom button, slide the map just enough that the dot and its fan are clear of
+  // everything floating over it: a fan that opens under the details sheet cannot
+  // be used. Never zooms, and moves nothing that was already in the clear.
+  // Two frames on, because the sheet has to be laid out before it can be measured.
+  function revealSelection() {
+    keepClear = true;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        // Already on the move (a second press of the zoom button, a drag): sliding
+        // now would cancel that. Our own slide is fine to redirect.
+        if (!map || !keepClear || (map.isMoving() && !sliding)) return;
+        const box = renderer?.selectionBox();
+        if (!box) return;
+        const container = map.getContainer();
+        const band = freeBand();
+        const top = Math.max(band.top, app.topbarBottom);
+        const bottom = band.bottom - (app.mapBandBottom ? 0 : BOTTOM_CONTROLS);
+        const slideY = slideInto(box.top, box.bottom, top, bottom);
+        const besideControls = box.top + slideY < app.zoomControls.bottom;
+        const right = besideControls ? Math.min(container.clientWidth, app.zoomControls.left) : container.clientWidth;
+        const slideX = slideInto(box.left, box.right, 0, right);
+        if (Math.abs(slideX) < 1 && Math.abs(slideY) < 1) return;
+        map.panBy([-slideX, -slideY], { duration: 320 });
+        sliding = true; // after panBy: it ends any slide it replaces first
+      })
+    );
+  }
+
+  // How far to shift [from, to] to sit within [min, max]; centred if it is too big.
+  function slideInto(from, to, min, max) {
+    if (to - from > max - min) return (min + max - from - to) / 2;
+    return from < min ? min - from : to > max ? max - to : 0;
+  }
+
   // Where a jumped-to restaurant should land, as an offset from the container
   // centre. Dead centre is right where the mobile sheet is, which buries both the
   // marker and the stations popup hanging off it — so on that layout the marker
   // goes just under the panel above instead, leaving the rest of the band for the
-  // popup. Never past the middle of the band, however little of it there is.
-  function jumpOffset() {
+  // popup. Never past the middle of the band, however little of it there is. A
+  // restaurant that will open a fan when it lands is dropped lower, by the height
+  // of the fan above it.
+  function jumpOffset(restaurant, zoom) {
     if (!app.mobileLayout) return [0, 0];
     const band = freeBand();
-    const target = Math.min(band.top + JUMP_MARKER_TOP_GAP, (band.top + band.bottom) / 2);
+    const gap = Math.max(JUMP_MARKER_TOP_GAP, -(renderer?.extentAt(restaurant, zoom).top ?? 0));
+    const target = Math.min(band.top + gap, (band.top + band.bottom) / 2);
     return [0, Math.round(target - map.getContainer().clientHeight / 2)];
   }
 
@@ -377,11 +496,8 @@
     homeViewApplied = true;
     // easeTo, not jumpTo, for the instant case: only the animated moves take an
     // `offset`, and a zero duration makes easeTo one of them.
-    const camera = {
-      center: [restaurant.lon, restaurant.lat],
-      zoom: Math.max(map.getZoom(), SEARCH_ZOOM),
-      offset: jumpOffset()
-    };
+    const zoom = Math.max(map.getZoom(), SEARCH_ZOOM);
+    const camera = { center: [restaurant.lon, restaurant.lat], zoom, offset: jumpOffset(restaurant, zoom) };
     if (jump) map.easeTo({ ...camera, duration: 0 });
     else map.flyTo(camera);
   }
@@ -409,7 +525,23 @@
 
   export function zoomBy(delta) {
     if (!map) return;
-    map.easeTo({ zoom: clamp(map.getZoom() + delta, map.getMinZoom(), MAX_ZOOM), duration: 200 });
+    // About the selected dot while it is in view, or else the middle of the map
+    // you can see: the container's own centre is under the details sheet on a
+    // phone, and zooming about it throws the dot you are looking at off the screen.
+    const container = map.getContainer();
+    const band = freeBand();
+    const selected = app.selected && map.project([app.selected.lon, app.selected.lat]);
+    const inView =
+      selected && selected.x >= 0 && selected.x <= container.clientWidth && selected.y >= band.top && selected.y <= band.bottom;
+    map.easeTo({
+      zoom: clamp(map.getZoom() + delta, map.getMinZoom(), MAX_ZOOM),
+      around: inView
+        ? [app.selected.lon, app.selected.lat]
+        : map.unproject([container.clientWidth / 2, (band.top + band.bottom) / 2]),
+      duration: 250
+    });
+    // The new zoom may have opened a fan with less room around it than the dot had.
+    if (inView) map.once('moveend', revealSelection);
   }
 
   // Re-fit the home view even though one was applied already. This is what the
@@ -427,9 +559,8 @@
   }
 
   export function locate(options = {}) {
-    // An explicit press is also the app's reset: drop the fan, and if there is
-    // no location (unsupported, denied, timed out) fall back to the home view.
-    if (options.restart) renderer?.collapseSpider();
+    // An explicit press is also the app's reset: if there is no location
+    // (unsupported, denied, timed out) it falls back to the home view.
     if (!navigator.geolocation) {
       app.locationStatus = 'Location unavailable';
       if (options.restart) returnToHomeView();

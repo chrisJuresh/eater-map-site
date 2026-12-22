@@ -6,6 +6,7 @@ import {
   cachesToDelete,
   isAllowedRuntimeCache,
   isCacheableResponse,
+  isUnchanged,
   keepVersions,
   navigationPlan,
   orderCachesForLookup,
@@ -251,5 +252,23 @@ describe('isAllowedRuntimeCache', () => {
 describe('cacheNames', () => {
   it('namespaces both tiers by version', () => {
     expect(cacheNames('v9')).toEqual({ shell: 'eater-shell-v9', pack: 'eater-pack-v9', meta: 'eater-meta' });
+  });
+});
+
+describe('isUnchanged', () => {
+  const file = (etag, extra) => ({
+    ...response({ contentType: 'application/octet-stream', ...extra }),
+    headers: { get: (name) => ({ etag, 'content-type': 'application/octet-stream' })[name.toLowerCase()] ?? null }
+  });
+
+  it('goes by the ETag, compressed or not', () => {
+    expect(isUnchanged(file('"a"'), file('W/"a"'))).toBe(true);
+    expect(isUnchanged(file('"a"'), file('"b"'))).toBe(false);
+  });
+
+  it('downloads again when it cannot tell', () => {
+    expect(isUnchanged(file(null), file(null))).toBe(false);
+    expect(isUnchanged(undefined, file('"a"'))).toBe(false);
+    expect(isUnchanged(file('"a"'), file('"a"', { status: 404 }))).toBe(false);
   });
 });

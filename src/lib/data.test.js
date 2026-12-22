@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   annotateRestaurants,
+  closedRank,
   distanceMeters,
   filterRestaurants,
-  formatDistance,
   markerOffset,
   rankSearchResults
 } from './data.js';
@@ -94,6 +94,21 @@ describe('rankSearchResults', () => {
     const hits = filterRestaurants(annotated, 'brunch', 'all');
     expect(rankSearchResults(hits, 'brunch').map((r) => r.id)).toEqual(['guide', 'name']);
   });
+
+  it('puts closed restaurants last, but never below a weaker kind of match', () => {
+    const hits = filterRestaurants(annotated, 'brunch', 'all');
+    const closed = { guide: { state: 'gone', faded: true }, name: { state: 'shut', faded: true } };
+    const rank = (r) => closedRank(closed[r.id]);
+    expect(rankSearchResults(hits, 'brunch', rank).map((r) => r.id)).toEqual(['name', 'guide']);
+    const chinese = filterRestaurants(annotated, 'chinese', 'all');
+    expect(rankSearchResults(chinese, 'chinese', (r) => (r.id === 'name' ? 2 : 0))[0].id).toBe('name');
+  });
+
+  it('finds a renamed restaurant by its new name', () => {
+    const renamed = annotateRestaurants([{ id: 'x', name: 'P Franco', nowCalled: '107 Wine Shop', lat: 51.5, lon: -0.1 }]);
+    expect(filterRestaurants(renamed, '107 wine', 'all')).toHaveLength(1);
+    expect(filterRestaurants(renamed, 'p franco', 'all')).toHaveLength(1);
+  });
 });
 
 describe('distance helpers', () => {
@@ -102,11 +117,5 @@ describe('distance helpers', () => {
     const d = distanceMeters({ lat: 51.5079, lon: -0.0877 }, { lat: 51.508, lon: -0.128 });
     expect(d).toBeGreaterThan(2000);
     expect(d).toBeLessThan(4000);
-  });
-
-  it('formats metres and kilometres', () => {
-    expect(formatDistance(420)).toBe('420 m');
-    expect(formatDistance(1234)).toBe('1.2 km');
-    expect(formatDistance(12345)).toBe('12 km');
   });
 });

@@ -1,4 +1,5 @@
-// Fetch the private restaurant dataset into static/ before a build.
+// Fetch the private restaurant dataset, and what is known of who has closed and when
+// the rest are open (see place-status.mjs), before a build.
 //
 // The curated data lives in a SEPARATE PRIVATE repo so it stays out of this
 // public repo. On a fresh checkout (e.g. Vercel) the file is missing, so this
@@ -17,14 +18,20 @@ import { dirname } from 'node:path';
 const OWNER = 'chrisJuresh';
 const REPO = 'eater-map-data';
 const BRANCH = 'main';
-const FILE = 'restaurants.json';
 // Raw curated data lands here; the build then dedupes it into restaurants.json.
-const OUT = 'static/data/restaurants.raw.json';
+// NOT under static/: everything there is published with the site and downloaded
+// into every visitor's offline cache, and these files are meant to be neither.
+const FILES = [
+  { file: 'restaurants.json', out: 'data/restaurants.raw.json' },
+  // Without it every restaurant shows as open, which beats no site at all.
+  { file: 'place-status.json', out: 'data/place-status.json', optional: true }
+];
 
 const force = process.argv.includes('--force');
+const wanted = FILES.filter(({ out }) => force || !existsSync(out));
 
-if (existsSync(OUT) && !force) {
-  console.log(`[fetch-data] ${OUT} already present — skipping (use --force to refetch).`);
+if (!wanted.some(({ optional }) => !optional)) {
+  console.log('[fetch-data] data already present — skipping (use --force to refetch).');
   process.exit(0);
 }
 
@@ -37,45 +44,52 @@ if (!token) {
   );
   process.exit(1);
 }
+console.log(`[fetch-data] token present (length ${token.length})`);
 
-const url = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${FILE}?ref=${BRANCH}`;
-console.log(`[fetch-data] token present (length ${token.length}); requesting ${OWNER}/${REPO}/${FILE}`);
+for (const { file, out, optional } of wanted) {
+  const url = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${file}?ref=${BRANCH}`;
+  console.log(`[fetch-data] requesting ${OWNER}/${REPO}/${file}`);
 
-let response;
-try {
-  response = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/vnd.github.raw',
-      'User-Agent': 'eater-map-build',
-      'X-GitHub-Api-Version': '2022-11-28'
-    }
-  });
-} catch (error) {
-  console.error(`[fetch-data] network error: ${error?.message || error}`);
-  process.exit(1);
-}
-
-if (!response.ok) {
-  let body = '';
+  let response;
   try {
-    body = (await response.text()).slice(0, 200);
-  } catch {
-    // ignore
+    response = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github.raw',
+        'User-Agent': 'eater-map-build',
+        'X-GitHub-Api-Version': '2022-11-28'
+      }
+    });
+  } catch (error) {
+    console.error(`[fetch-data] network error: ${error?.message || error}`);
+    process.exit(1);
   }
-  console.error(`[fetch-data] GitHub API ${response.status} ${response.statusText} for ${OWNER}/${REPO}/${FILE}`);
-  if (body) console.error(`[fetch-data] response: ${body}`);
-  const hint =
-    response.status === 401
-      ? 'the token VALUE is wrong/expired — regenerate the PAT and update DATA_REPO_TOKEN.'
-      : response.status === 404
-        ? `the token can't see ${OWNER}/${REPO} — the fine-grained PAT must select that repo with Contents: Read-only.`
-        : 'check the PAT scopes and the DATA_REPO_TOKEN value.';
-  console.error(`[fetch-data] likely cause: ${hint}`);
-  process.exit(1);
-}
 
-const bytes = Buffer.from(await response.arrayBuffer());
-mkdirSync(dirname(OUT), { recursive: true });
-writeFileSync(OUT, bytes);
-console.log(`[fetch-data] wrote ${OUT} (${(bytes.length / 1e6).toFixed(2)} MB).`);
+  if (response.status === 404 && optional) {
+    console.warn(`[fetch-data] no ${file} in ${OWNER}/${REPO}: carrying on without it.`);
+    continue;
+  }
+  if (!response.ok) {
+    let body = '';
+    try {
+      body = (await response.text()).slice(0, 200);
+    } catch {
+      // ignore
+    }
+    console.error(`[fetch-data] GitHub API ${response.status} ${response.statusText} for ${OWNER}/${REPO}/${file}`);
+    if (body) console.error(`[fetch-data] response: ${body}`);
+    const hint =
+      response.status === 401
+        ? 'the token VALUE is wrong/expired — regenerate the PAT and update DATA_REPO_TOKEN.'
+        : response.status === 404
+          ? `the token can't see ${OWNER}/${REPO} — the fine-grained PAT must select that repo with Contents: Read-only.`
+          : 'check the PAT scopes and the DATA_REPO_TOKEN value.';
+    console.error(`[fetch-data] likely cause: ${hint}`);
+    process.exit(1);
+  }
+
+  const bytes = Buffer.from(await response.arrayBuffer());
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, bytes);
+  console.log(`[fetch-data] wrote ${out} (${(bytes.length / 1e6).toFixed(2)} MB).`);
+}

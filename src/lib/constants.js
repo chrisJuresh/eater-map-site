@@ -63,6 +63,15 @@ export const CENTRAL_LONDON = { lat: 51.5074, lon: -0.1278 };
  *  Only decides WHETHER a tap on the bare map opens the popup — what it lists is
  *  worked out from the root point, not from this hit. */
 export const LINES_HIT_PX = 6;
+/** Desktop hover: how long the cursor has to rest on rail before the stations
+ *  open there. Long enough that crossing the map opens nothing. */
+export const HOVER_REST_MS = 120;
+/** …how long they stay once it has left, so a slip off a thin line costs nothing. */
+export const HOVER_LINGER_MS = 220;
+/** …and how far it can wander from where they opened before they are out of date. */
+export const HOVER_HOLD_PX = 24;
+/** The stations pane fades between places rather than jumping. */
+export const POPUP_FADE_MS = 130;
 /** The walk the popup covers: every station you could reach on foot in this long. */
 export const WALK_MINUTES_MAX = 20;
 /** Unhurried pace, ~4.8 km/h. */
@@ -84,52 +93,95 @@ export const STATION_REACH_BANDS = [
 /** But always reach at least this far: a station on the doorstep should not
  *  hide one a few minutes on, only a genuinely long walk. */
 export const STATION_MINUTES_FLOOR = 9;
+/** Mobile: the stations sit in a strip docked above the details sheet, where they
+ *  cannot cover a dot. Fixed height, so the free band is known before it draws. */
+export const STATION_DOCK_HEIGHT = 54;
+export const STATION_DOCK_GAP = 8;
+/** No strip unless this much map is still free above it (search results open over
+ *  the sheet leave very little). */
+export const STATION_DOCK_MIN_BAND = 110;
 /** Keep the popup this far inside the free band's edges once measured. */
 export const POPUP_EDGE_PAD = 10;
+/** Gap between the popup and the dot (or fan) it belongs to. */
+export const POPUP_GAP = 14;
+/** Height of the bottom row of map controls, with its margin. */
+export const BOTTOM_CONTROLS = 60;
+
+// ---- Opening hours -------------------------------------------------------------
+/** Arriving with less than this left before closing is arriving too late to eat. */
+export const LAST_ENTRY_MINUTES = 30;
+/** Arriving this long before it opens is near enough to count as open. */
+export const EARLY_ENTRY_MINUTES = 15;
+/** Public transport, door to door, from the distance alone: getting to a platform
+ *  and waiting, then ~17 km/h. 5 km comes to 28 minutes and 10 km to 45. */
+export const TRANSIT_BASE_MINUTES = 10;
+export const TRANSIT_MINUTES_PER_KM = 3.5;
+/** Further away than this and you are planning, not setting off: use the time now. */
+export const TRAVEL_IGNORE_MINUTES = 120;
 
 // ---- Canvas markers ----------------------------------------------------------
 export const MARKER_PADDING = 48;
-export const MARKER_SPRITE_PADDING = 10;
 /** Flat opacity over the whole marker layer (the selected marker stays opaque).
  *  Composited as one layer, so a pile of dots is no darker than one. */
 export const MARKER_LAYER_OPACITY = 0.8;
-export const FULL_MARKER_ZOOM = 14;
-export const MID_MARKER_ZOOM = 12;
+/** Restaurants you would find closed: their own layer, under every open one, at
+ *  this opacity and half their colour. */
+export const CLOSED_LAYER_OPACITY = 0.38;
+/** Shut for good is quieter still: fainter within that layer, and smaller. */
+export const GONE_OPACITY = 0.6;
+export const GONE_SCALE = 0.72;
+/** Dot radius by zoom, interpolated between these stops so a dot grows and
+ *  shrinks with the pinch. It used to step at zoom 12 and 14, which snapped every
+ *  dot on the map to a new size mid-gesture. */
+export const MARKER_RADIUS_STOPS = [
+  [11, 3.6],
+  [13, 6.4],
+  [15, 10]
+];
+export const SELECTED_MARKER_RADIUS = 14;
+/** How far the selected dot's rings reach beyond its radius: its white one, then a
+ *  dark one that no other dot has. */
+export const SELECTED_RING = 5;
 
-// ---- Spiderfy (fan-out of stacked markers) -----------------------------------
-// Tapping a stack of overlapping markers fans them out into big, spaced,
-// thumb-tappable targets joined by "legs" to a shared origin. Replaces the old
-// repeat-tap cycling. See docs/ARCHITECTURE.md.
-// ▼▼▼ Tapping a stacked restaurant fans it out only at/above this zoom. ▼▼▼
-// Lower it to fan out when more zoomed out; raise it to require a closer zoom.
-// This is the one number to change to tune when the spider appears.
-export const SPIDERFY_MIN_ZOOM = 14;
+// ---- Fan (opening a stack of overlapping markers) -----------------------------
+// Selecting a dot that overlaps others pushes its neighbours apart until each can
+// be pressed. See map/fan.js for how, and docs/ARCHITECTURE.md for why.
+/** Another dot's centre within the two dots' own radii plus this many px of the
+ *  selected one opens a fan. */
+export const FAN_OPEN_SLACK = 6;
+/** Centre-to-centre spacing inside a fan. Taps go to the nearest dot, so this is
+ *  also the width of each dot's touch target. */
+export const FAN_GAP = 40;
+/** A dot whose edge is this close to a fanned one's centre would be sat on, so it
+ *  joins the fan. */
+export const FAN_CLEARANCE = 20;
+// ▼▼▼ A pile that needs more seats than this is too crowded for a fan: it stays
+// shut until you zoom in. This, and not the zoom, is what decides. ▼▼▼
+export const FAN_MAX = 14;
 // ▲▲▲
-/** Markers whose drawn centres are within this many SCREEN px of the tapped one
- *  count as "overlapping" and join the fan (~2× the full marker radius). Being
- *  screen-space, it's zoom-aware: zoomed in, separated markers stop overlapping
- *  and no longer fan. Gathered non-transitively from the seed (no chaining). */
-export const SPIDER_OVERLAP_PX = 26;
-/** Centre-to-centre spacing of adjacent fanned dots on the ring (24px dot + a tiny gap). */
-export const SPIDER_GAP = 30;
-/** Opacity of non-selected fanned dots, so the opaque selected one stands out. */
-export const SPIDER_MEMBER_OPACITY = 0.72;
-/** Floor on the ring radius so a 2–3 stack doesn't collapse onto the anchor. */
-export const SPIDER_MIN_R = 28;
-/** Reasonable max fanned members; when more overlap, only the closest qualify. */
-export const SPIDER_MAX = 12;
-/** Expand duration (ms); 0 under prefers-reduced-motion. Collapse is instant. */
-export const SPIDER_MS = 190;
-/** Per-member start delay (fraction of progress) for a cascading bloom. */
-export const SPIDER_STAGGER = 0.03;
-/** Minimum gap from any viewport edge; the constellation is shifted inward to respect it. */
-export const SPIDER_EDGE_PAD = 16;
+/** An open fan survives this many more, so pinching about the limit does not flap
+ *  it open and shut. */
+export const FAN_MAX_SLACK = 4;
+export const FAN_MARKER_RADIUS = 11.5;
+/** In a fan, a restaurant you would find closed is smaller by how closed it is:
+ *  for now, for some weeks, for good. */
+export const FAN_CLOSED_SCALE = 0.82;
+export const FAN_PAUSED_SCALE = 0.74;
+export const FAN_GONE_SCALE = 0.62;
+/** The pale plate behind an open fan: opacity, and radius around each dot. */
+export const FAN_PLATE_OPACITY = 0.6;
+export const FAN_PLATE_RADIUS = 25;
+/** Spring that carries dots in and out: speed (rad/s) and damping (1 = no
+ *  overshoot). Settles in about a quarter of a second. */
+export const FAN_SPRING = { speed: 22, damping: 0.8 };
+/** Rate (1/s) of the plain fades: size and plate. */
+export const FAN_FADE_RATE = 16;
+/** Room kept between an open fan and whatever chrome is around it. */
+export const FAN_EDGE_PAD = 12;
 
 export const PRICES = ['all', '$', '$$', '$$$', '$$$$'];
 
 export const ROADMAP_ITEMS = [
-  'Remove closed restaurants',
-  'Add opening times',
   'Add rating information',
   'Add Google Maps cuisine categories',
   'Add Google Maps descriptions',
@@ -139,8 +191,14 @@ export const ROADMAP_ITEMS = [
   'Expand to a larger database'
 ];
 
-/** Marker fill by price tier. */
-export function markerColor(priceRange) {
+/** Marker fill by price tier. In dark, the near-black tier turns near-white and the
+ *  others are a shade lighter, so all of them stand off the land. */
+export function markerColor(priceRange, dark = false) {
+  if (dark) {
+    if (priceRange === '$$') return '#3b88ee';
+    if (priceRange === '$$$') return '#9b6fe0';
+    if (priceRange === '$$$$') return '#e8e8ed';
+  }
   if (priceRange === '$') return '#2aa36b';
   if (priceRange === '$$') return '#2b7de9';
   if (priceRange === '$$$') return '#8c5bd4';
@@ -148,8 +206,28 @@ export function markerColor(priceRange) {
   return '#ef5a43';
 }
 
+/** The same colour half way to its own grey, for a restaurant that is closed. */
+export function closedColor(priceRange, dark = false) {
+  const hex = markerColor(priceRange, dark);
+  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const grey = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+  return `rgb(${rgb.map((c) => Math.round((c + grey) / 2)).join(', ')})`;
+}
+
 export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
+}
+
+/** Dot radius at a zoom: straight lines between MARKER_RADIUS_STOPS. */
+export function markerRadius(zoom) {
+  const stops = MARKER_RADIUS_STOPS;
+  if (zoom <= stops[0][0]) return stops[0][1];
+  for (let i = 1; i < stops.length; i++) {
+    const [z0, r0] = stops[i - 1];
+    const [z1, r1] = stops[i];
+    if (zoom <= z1) return r0 + ((r1 - r0) * (zoom - z0)) / (z1 - z0);
+  }
+  return stops[stops.length - 1][1];
 }
 
 export function hasCoordinates(point) {

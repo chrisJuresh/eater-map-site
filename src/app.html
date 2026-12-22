@@ -5,7 +5,68 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <link rel="icon" href="%sveltekit.assets%/icons/icon-192.png" />
     <link rel="manifest" href="%sveltekit.assets%/manifest.webmanifest" />
+    <!-- "dark" here is what tells a browser with a dark mode for web pages (Android
+         WebViews, Samsung, Chrome's auto dark) to leave the colours to us. -->
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#f2f2f7" />
+    <script>
+      // Pick the theme before the first paint. What the user chose with the app's own
+      // switch wins. Otherwise: dark if the browser asks for it, or if it is about to
+      // darken the page itself, which it can do without ever saying so. It would invert
+      // the panels and leave the map bright. The probe is a white box that only comes
+      // back a different colour when that is happening.
+      (function () {
+        var root = document.documentElement;
+        var query = window.matchMedia('(prefers-color-scheme: dark)');
+        function darkenedForUs() {
+          var probe = document.createElement('div');
+          probe.style.cssText = 'display:none;color-scheme:light;background-color:canvas';
+          root.appendChild(probe);
+          var color = getComputedStyle(probe).backgroundColor;
+          root.removeChild(probe);
+          return /^rgb/.test(color) && color !== 'rgb(255, 255, 255)';
+        }
+        function deviceTheme() {
+          return query.matches || darkenedForUs() ? 'dark' : 'light';
+        }
+        // Storage can be blocked, so the choice is also held here for this visit.
+        var KEY = 'theme';
+        var chosen = null;
+        function readChoice() {
+          try {
+            chosen = localStorage.getItem(KEY);
+          } catch (e) {}
+        }
+        function apply() {
+          var theme = chosen === 'dark' || chosen === 'light' ? chosen : deviceTheme();
+          if (root.dataset.theme === theme) return;
+          root.dataset.theme = theme;
+          document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#1c1c1e' : '#f2f2f7';
+        }
+        // Switching back to what the device uses clears the choice, so the app goes
+        // back to following the device.
+        window.toggleTheme = function () {
+          var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+          chosen = next === deviceTheme() ? null : next;
+          try {
+            if (chosen) localStorage.setItem(KEY, chosen);
+            else localStorage.removeItem(KEY);
+          } catch (e) {}
+          apply();
+        };
+        readChoice();
+        apply();
+        // Another tab of the app was switched.
+        window.addEventListener('storage', function (event) {
+          if (event.key !== KEY && event.key !== null) return;
+          readChoice();
+          apply();
+        });
+        if (query.addEventListener) query.addEventListener('change', apply);
+        // The browser's own switch may be flipped while the page is in the background.
+        document.addEventListener('visibilitychange', apply);
+      })();
+    </script>
     <link rel="apple-touch-icon" href="%sveltekit.assets%/icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
