@@ -6,6 +6,7 @@
   import {
     BOTTOM_CONTROLS,
     GB_FIT_BOUNDS,
+    HOME_MAX_ZOOM,
     HOME_VIEW_PADDING,
     HOVER_HOLD_PX,
     JUMP_MARKER_TOP_GAP,
@@ -25,6 +26,9 @@
   import { buildLocalStyle, buildOnlineStyle, LINE_QUERY_LAYERS, STATION_ICON, STATION_LAYER, stationIcon } from './style.js';
   import { createHoverIntent } from './hoverIntent.js';
   import { MarkerRenderer } from './markers.js';
+  import { railProtocol } from './railPacks.js';
+  import { assetUrl } from '../assets.js';
+  import { mapSettled } from '../settled.js';
   import { loadStations, stationsNow, stationsWithin } from '../stations.js';
 
   /**
@@ -34,6 +38,12 @@
    *          onUserMove?: () => void }}
    */
   let { app, initialView = null, onViewChange, onUserMove } = $props();
+
+  const HOME_BOUNDS = [
+    [LONDON_BOUNDS.minLon, LONDON_BOUNDS.minLat],
+    [LONDON_BOUNDS.maxLon, LONDON_BOUNDS.maxLat]
+  ];
+  const HOME_FIT = { padding: HOME_VIEW_PADDING, maxZoom: HOME_MAX_ZOOM };
 
   let mapEl;
   let map;
@@ -57,6 +67,7 @@
   onMount(() => {
     const protocol = new Protocol();
     maplibregl.addProtocol('pmtiles', protocol.tile);
+    maplibregl.addProtocol('rail', railProtocol((name) => assetUrl(`${name}.bin`)));
 
     // Coarse pointers (thumbs) get a larger tap target + a more forgiving cycle
     // window so tapping through stacked markers doesn't demand pixel precision.
@@ -80,17 +91,18 @@
     map = new maplibregl.Map({
       container: mapEl,
       style: startOnline ? buildOnlineStyle(app.dark) : buildLocalStyle(app.dark),
-      center: initialView
-        ? [initialView.lon, initialView.lat]
-        : [(LONDON_BOUNDS.minLon + LONDON_BOUNDS.maxLon) / 2, (LONDON_BOUNDS.minLat + LONDON_BOUNDS.maxLat) / 2],
-      zoom: initialView ? initialView.zoom : 10,
+      // Opens on the view it is going to show, or it would fetch tiles for another first.
+      ...(initialView
+        ? { center: [initialView.lon, initialView.lat], zoom: initialView.zoom }
+        : { bounds: HOME_BOUNDS, fitBoundsOptions: HOME_FIT }),
       minZoom: startOnline ? MIN_ZOOM_ONLINE : MIN_ZOOM_OFFLINE_FLOOR,
       maxZoom: MAX_ZOOM,
       maxBounds: startOnline ? undefined : OFFLINE_MAX_BOUNDS,
       attributionControl: false,
       dragRotate: false,
       pitchWithRotate: false,
-      renderWorldCopies: false
+      renderWorldCopies: false,
+      validateStyle: import.meta.env.DEV // slow on a phone, and ours never vary (style.test.js checks them)
     });
     map.touchZoomRotate.disableRotation();
 
@@ -149,6 +161,7 @@
       onViewChange?.({ zoom: map.getZoom(), lat: center.lat, lon: center.lng });
     });
     map.on('idle', () => settleSoon());
+    map.once('idle', mapSettled);
     map.on('movestart', (event) => {
       // A move with an originalEvent is a drag, a pinch or a wheel: the user's
       // hands, so the open popups ride rather than re-fit until it ends.
@@ -447,13 +460,7 @@
 
   export function applyFallbackHomeView() {
     if (!mapReady || homeViewApplied || app.userLocation) return;
-    map.fitBounds(
-      [
-        [LONDON_BOUNDS.minLon, LONDON_BOUNDS.minLat],
-        [LONDON_BOUNDS.maxLon, LONDON_BOUNDS.maxLat]
-      ],
-      { padding: HOME_VIEW_PADDING, maxZoom: 11, animate: false }
-    );
+    map.fitBounds(HOME_BOUNDS, { ...HOME_FIT, animate: false });
     homeViewApplied = true;
   }
 

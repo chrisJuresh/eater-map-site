@@ -24,6 +24,15 @@ importers:
         specifier: ^4.4.1
         version: 4.4.1
     devDependencies:
+      '@maplibre/geojson-vt':
+        specifier: 6.1.1
+        version: 6.1.1
+      '@maplibre/maplibre-gl-style-spec':
+        specifier: 24.10.0
+        version: 24.10.0
+      '@maplibre/vt-pbf':
+        specifier: 4.3.2
+        version: 4.3.2
       '@sveltejs/adapter-static':
         specifier: ^3.0.10
         version: 3.0.10(@sveltejs/kit@2.68.0(@sveltejs/vite-plugin-svelte@7.1.2(svelte@5.56.4)(vite@8.1.0(esbuild@0.28.1)))(svelte@5.56.4)(vite@8.1.0(esbuild@0.28.1)))

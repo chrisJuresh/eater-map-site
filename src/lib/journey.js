@@ -1,7 +1,7 @@
 // "How long does it take to get there from here?"
 //
 // Door to door by foot, rail and bus, to every restaurant at once, worked out on the
-// device so it needs no network and tells nobody where you are. /journeys.json
+// device so it needs no network and tells nobody where you are. static/journeys.json
 // (data-pipeline/scripts/build-journeys.mjs) holds London's rail lines as hops: from
 // one stop to the next, the minutes, and how many trains an hour. One search from
 // where you stand gives the time to every station; a restaurant is then the best of
@@ -25,9 +25,10 @@ import {
   ROUGH_MINUTES_PER_KM,
   WALK_METRES_PER_MINUTE
 } from './constants.js';
+import { assetUrl } from './assets.js';
 import { metresBetween } from './stations.js';
 
-export const JOURNEYS_URL = '/journeys.json';
+export const JOURNEYS_URL = assetUrl('journeys.json');
 
 const TUNING = {
   board: RAIL_BOARD_MINUTES,
