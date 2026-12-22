@@ -1,6 +1,6 @@
 <script>
-  import { onMount, tick as settled } from 'svelte';
-  import { replaceState } from '$app/navigation';
+  import { onMount, tick as settled, untrack } from 'svelte';
+  import { pushState, replaceState } from '$app/navigation';
   import { MOBILE_LAYOUT_MAX_WIDTH, MOBILE_SEARCH_VISIBLE_RESULTS } from '$lib/constants.js';
   import { loadRestaurants } from '$lib/data.js';
   import { geocodePlace, isArea } from '$lib/geocode.js';
@@ -94,6 +94,7 @@
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     window.addEventListener('appinstalled', onAppInstalled);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('popstate', onPopState);
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
       navigator.serviceWorker.ready
@@ -123,6 +124,7 @@
       window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
       window.removeEventListener('appinstalled', onAppInstalled);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('popstate', onPopState);
       if ('serviceWorker' in navigator) navigator.serviceWorker.removeEventListener('message', onServiceWorkerMessage);
     };
   });
@@ -140,6 +142,7 @@
         const restaurant = app.byId.get(pendingRestaurantId);
         pendingRestaurantId = null;
         if (restaurant) {
+          linked = restaurant;
           app.select(restaurant);
           // A shared view hash wins; otherwise jump straight to the restaurant.
           if (!urlState.view) mapView?.flyToRestaurant(restaurant, { jump: true });
@@ -156,11 +159,30 @@
   }
 
   // ---- URL sync (replaceState — no history spam, works offline) -----------------
+  // The one entry that is added: on a phone, opening the details adds one, so that Back
+  // closes them. Closing them any other way goes back too, so it never leaves a spare.
+  const isSheetEntry = (state) => Boolean(state?.['sveltekit:states']?.sheet);
+  let onSheetEntry = typeof window !== 'undefined' && isSheetEntry(window.history.state); // true after a reload
+  let goingBack = false;
+  let linked = null; // opened by the link itself: Back belongs to wherever that was
+
   function writeUrl() {
+    if (goingBack) return; // onPopState writes it, on the entry it lands on
     try {
       // pendingRestaurantId keeps a shared ?r= alive while the data is still
       // loading (the home-view moveend fires before the 4 MB fetch resolves).
-      replaceState(buildAppUrl({ restaurantId: app.selected?.id ?? pendingRestaurantId ?? null, viewHash }), {});
+      const id = app.selected?.id ?? pendingRestaurantId ?? null;
+      const url = buildAppUrl({ restaurantId: id, viewHash });
+      if (app.selected !== linked) linked = null;
+      if (app.selected && app.mobileLayout && !onSheetEntry && !linked) {
+        pushState(url, { sheet: true });
+        onSheetEntry = true;
+      } else if (!id && onSheetEntry) {
+        goingBack = true;
+        window.history.back();
+      } else {
+        replaceState(url, onSheetEntry ? { sheet: true } : {});
+      }
     } catch {
       // router not ready yet — the next moveend/selection will retry
     }
@@ -168,8 +190,29 @@
 
   $effect(() => {
     app.selected;
-    writeUrl();
+    // The router's own address is reactive: tracked, this would write halfway through a Back.
+    untrack(writeUrl);
   });
+
+  function onPopState({ state }) {
+    if (!state) return; // someone edited the address
+    // The router hears this event too, and has to have finished with it first.
+    setTimeout(() => {
+      const mine = goingBack;
+      goingBack = false;
+      onSheetEntry = isSheetEntry(state);
+      if (!mine && !onSheetEntry && app.selected) return app.closeDetails();
+      if (!mine && onSheetEntry && !app.selected) {
+        const restaurant = app.byId.get(parseUrlState(window.location.href).restaurantId);
+        if (restaurant) {
+          app.select(restaurant);
+          if (!app.inView.includes(restaurant)) mapView?.flyToRestaurant(restaurant);
+          return;
+        }
+      }
+      writeUrl();
+    });
+  }
 
   function onViewChange({ zoom, lat, lon }) {
     viewHash = serializeView(zoom, lat, lon);
