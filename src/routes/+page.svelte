@@ -5,6 +5,7 @@
   import { loadRestaurants } from '$lib/data.js';
   import { geocodePlace, isArea } from '$lib/geocode.js';
   import { buildAppUrl, parseUrlState, serializeView } from '$lib/urlState.js';
+  import { loadNetwork } from '$lib/journey.js';
   import { AppState } from '$lib/state.svelte.js';
   import { watchTheme } from '$lib/theme.js';
   import MapView from '$lib/map/MapView.svelte';
@@ -112,6 +113,7 @@
     document.addEventListener('visibilitychange', tick);
 
     loaded = load();
+    loadNetwork().then((network) => (app.network = network));
 
     return () => {
       clearInterval(clock);

@@ -3,7 +3,8 @@
 
 import { SEARCH_LIMIT, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, STATION_DOCK_MIN_BAND } from './constants.js';
 import { closedRank, filterRestaurants, rankSearchResults } from './data.js';
-import { openingStatus } from './opening.js';
+import { journeyMinutes } from './journey.js';
+import { openingStatus, serviceHour } from './opening.js';
 import { isDark } from './theme.js';
 
 export class AppState {
@@ -12,6 +13,8 @@ export class AppState {
   restaurants = $state.raw([]);
   byId = new Map();
   stats = $state(null);
+  /** The rail graph journeys are worked out on; null until it lands. */
+  network = $state.raw(null);
   loading = $state(true);
   loadError = $state('');
 
@@ -97,10 +100,24 @@ export class AppState {
     const [lat, lon] = this.originKey.split(',').map(Number);
     return { lat, lon };
   });
+  // Trains keep to the hour and the kind of day, so journeys are worked out again
+  // when one of those changes, not at every tick of the clock.
+  #serviceKey = $derived.by(() => {
+    const { hour, dayType } = serviceHour(this.now);
+    return `${hour},${dayType}`;
+  });
+  /** Restaurant → minutes to get there from where you are, by foot, rail and bus. */
+  #journeys = $derived.by(() => {
+    if (!this.origin) return null;
+    const [hour, dayType] = this.#serviceKey.split(',').map(Number);
+    return journeyMinutes(this.network, this.origin, this.restaurants, { hour, dayType });
+  });
   /** Restaurant → its opening status for the time and place in question. */
   statuses = $derived.by(() => {
-    const moment = { now: this.now, at: this.when === 'later' ? this.plannedAt : null, from: this.origin };
-    const statuses = new Map(this.restaurants.map((r) => [r, openingStatus(r, moment)]));
+    const at = this.when === 'later' ? this.plannedAt : null;
+    const statuses = new Map(
+      this.restaurants.map((r, i) => [r, openingStatus(r, { now: this.now, at, journey: this.#journeys?.[i] })])
+    );
     if (this.when !== 'any') return statuses;
     for (const [r, status] of statuses) if (status.faded && status.state !== 'gone' && status.state !== 'paused') statuses.set(r, { ...status, faded: false });
     return statuses;
