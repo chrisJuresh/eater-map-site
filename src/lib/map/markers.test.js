@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FAN_GAP, SELECTED_MARKER_RADIUS } from '../constants.js';
+import { FAN_GAP, SELECTED_MARKER_RADIUS, markerRadius } from '../constants.js';
 import { MarkerRenderer, clusterRaised, lookOf } from './markers.js';
 
 // Restaurants are placed in px at zoom 16 around the middle of a fake map, whose
@@ -33,7 +33,7 @@ function setup(restaurants, { zoom = 16, statuses } = {}) {
   const renderer = new MarkerRenderer({
     map,
     host: {},
-    read: () => ({ restaurants: view.restaurants, selected: view.selected, userLocation: null, statuses })
+    read: () => ({ restaurants: view.restaurants, selected: view.selected, userLocation: null, statuses, eater38: view.eater38 })
   });
   /** Run the animation: `frames` of 1/60s, or until it comes to rest. */
   const run = (frames = 400) => {
@@ -108,6 +108,36 @@ describe('tapping', () => {
     view.zoom = 18;
     run();
     expect(renderer.isFanOpen()).toBe(true);
+  });
+});
+
+describe('the Eater 38 on their own', () => {
+  it('grow, without jumping, and the rest never do', () => {
+    const [listed, plain] = [at('a', 0, 0, { priceRange: '$$' }), at('b', 90)];
+    const { view, renderer, run } = setup([listed, plain], { zoom: 10 });
+    const usual = markerRadius(10);
+    run();
+    expect(renderer.radiusOf(listed)).toBe(usual);
+    view.eater38 = true;
+    renderer.step(1 / 60);
+    expect(renderer.radiusOf(listed)).toBeGreaterThan(usual);
+    expect(renderer.radiusOf(listed)).toBeLessThan(usual * 1.6);
+    run();
+    expect(renderer.radiusOf(listed)).toBeGreaterThan(usual * 2);
+    expect(renderer.radiusOf(plain)).toBe(usual);
+    view.eater38 = false;
+    run();
+    expect(renderer.radiusOf(listed)).toBe(usual);
+  });
+
+  it('open into a fan when their bigger dots overlap', () => {
+    const data = [at('a', 0, 0, { priceRange: '$' }), at('b', 20 * 2 ** 4, 0, { priceRange: '$$' })]; // 20px apart at zoom 12
+    const { view, select, members, run } = setup(data, { zoom: 12 });
+    select(data[0]);
+    expect(members()).toEqual([]);
+    view.eater38 = true;
+    run();
+    expect(members()).toEqual(['a', 'b']);
   });
 });
 

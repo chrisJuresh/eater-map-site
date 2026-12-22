@@ -12,11 +12,10 @@
   import SearchResults from '$lib/ui/SearchResults.svelte';
   import ZoomControls from '$lib/ui/ZoomControls.svelte';
   import OpenFilter from '$lib/ui/OpenFilter.svelte';
-  import PriceFilter from '$lib/ui/PriceFilter.svelte';
+  import ListToggle from '$lib/ui/ListToggle.svelte';
   import Notice from '$lib/ui/Notice.svelte';
   import MapCredit from '$lib/ui/MapCredit.svelte';
   import LinesPopup from '$lib/ui/LinesPopup.svelte';
-  import RoadmapMenu from '$lib/ui/RoadmapMenu.svelte';
   import Sidebar from '$lib/ui/Sidebar.svelte';
   import InstallHelp from '$lib/ui/InstallHelp.svelte';
 
@@ -361,10 +360,9 @@
     <SearchResults {app} onSelect={selectFromSearch} onGoToPlace={() => goToPlace()} onShowAll={showAllOnMap} />
     <ZoomControls {app} onZoom={(d) => mapView?.zoomBy(d)} onLocate={() => mapView?.locate({ restart: true })} />
     <div class="filters">
-      <PriceFilter {app} />
       <OpenFilter {app} />
+      <ListToggle {app} onShowAll={showAllOnMap} />
     </div>
-    <RoadmapMenu {app} />
     <LinesPopup {app} />
 
     <MapCredit {app} />
@@ -493,7 +491,7 @@
     bottom: max(12px, env(safe-area-inset-bottom));
     z-index: 11;
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     gap: 8px;
     pointer-events: none;
   }
@@ -505,12 +503,6 @@
 
     .map {
       height: 100dvh;
-    }
-
-    /* No room for a row of both: the opening filter goes above. */
-    .filters {
-      flex-direction: column-reverse;
-      align-items: flex-start;
     }
   }
 </style>

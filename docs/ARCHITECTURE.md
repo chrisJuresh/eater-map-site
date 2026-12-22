@@ -65,14 +65,13 @@ src/
                             with a button; the only place a failure is reported
       ZoomControls.svelte   +/− capsule, locate (arrow, blue while tracking), the
                             stations switch and the light/dark switch
-      PriceFilter.svelte    Segmented All/$/$$/$$$/$$$$
+      ListToggle.svelte     Small "Eater 38" switch: everything, or only that list
       OpenFilter.svelte     "Open now" pill and menu: now / later / any time, and
                             whether closed places are faded or hidden
       StatusIcon.svelte     The icon in lists: clock (closes too soon), moon (closed at
                             this hour), amber ! (for now), cross (for good)
       LinesPopup.svelte     Stations within a walk of the popup's root, each
                             with the lines that serve it
-      RoadmapMenu.svelte    Planned-features menu (bottom right)
       MapCredit.svelte      Protomaps / OpenStreetMap credit: opens for 5s, then folds to an info button
       Sidebar.svelte        Desktop: details OR in-view list; mobile: details
                             bottom sheet
@@ -92,6 +91,11 @@ src/
   ring, shadow and price label follow its radius: there are no detail tiers, since
   a tier is a step every dot on the map takes at once, mid-pinch. Restaurants at
   one address are drawn slightly apart, by an offset that scales with the dot.
+- **The Eater 38 on their own** (`app.eater38`): the only list that can be picked out,
+  so its switch is deliberately smaller and greyer than the controls beside it. It is
+  told apart by having a price, which no other guide gives. While it is on the dots
+  follow `LIST_RADIUS_STOPS`, big enough to find from across the city. Only the 38 change size
+  (`radiusOf`), or switching back would flash thousands of big dots.
 - **Nothing snaps**: anything about a dot that differs from rest (pushed aside by a
   fan, grown by selection) lives in `MarkerRenderer.motion` and
   springs to its target. Change the target and let it travel; do not write a
@@ -299,7 +303,7 @@ src/
   distinct venue; the sheet shows a picker when a dot has more than one.
 - **Map chrome scale**: every floating control uses the `--control-*` tokens in
   `app.css` — `--control-h` (48px: search field, offline chip),
-  `--control-h-sm` (44px, the iOS minimum target: zoom, price filter, roadmap)
+  `--control-h-sm` (44px, the iOS minimum target: zoom, opening filter)
   and one label style (`--control-font` 15px / `--control-weight` 590). Heights
   are set on the element (never derived from padding) so a row stays flush
   whatever it holds, and neighbours (zoom top, results dropdown, attribution)

@@ -23,7 +23,8 @@ export class AppState {
    *  back to the field brings the list out again. */
   resultsHidden = $state(false);
   findingPlace = $state(false);
-  priceFilter = $state('all');
+  /** Show only the Eater 38, with bigger dots. */
+  eater38 = $state(false);
   selected = $state.raw(null);
   /** Phone only: the details sheet is open to its full height. */
   sheetExpanded = $state(false);
@@ -102,7 +103,7 @@ export class AppState {
     for (const [r, status] of statuses) if (status.faded && status.state !== 'gone' && status.state !== 'paused') statuses.set(r, { ...status, faded: false });
     return statuses;
   });
-  matching = $derived(filterRestaurants(this.restaurants, this.searchText, this.priceFilter));
+  matching = $derived(filterRestaurants(this.restaurants, this.searchText, this.eater38));
   /** …less the closed ones, when those are hidden. */
   #found = $derived(this.hideClosed ? this.matching.filter((r) => !this.statuses.get(r)?.faded) : this.matching);
   /** What the map and the lists show. The selected restaurant always stays. */

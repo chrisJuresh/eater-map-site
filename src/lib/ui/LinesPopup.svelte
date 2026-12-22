@@ -168,7 +168,7 @@
     position: absolute;
     left: 12px;
     right: 12px;
-    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) * 2 + 16px);
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) + 12px);
     z-index: 9;
     display: flex;
     align-items: center;
