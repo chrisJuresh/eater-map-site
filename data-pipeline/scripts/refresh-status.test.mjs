@@ -124,6 +124,14 @@ describe('applyPlace', () => {
     });
   });
 
+  it('keeps an announced break until its end date, whatever Google says', () => {
+    const away = { ...open, doubt: undefined, closed: 'temporary', until: '2027-01-07', note: 'Winter break.', source: 'https://e.com' };
+    expect(applyPlace(away, found(), '2026-12-22')).toMatchObject({ closed: 'temporary', until: '2027-01-07', note: 'Winter break.', source: 'https://e.com', hours: 'Mo-Su 12:00-22:00' });
+    expect(applyPlace(away, found(), '2027-01-07').closed).toBe('temporary');
+    expect(applyPlace(away, found(), '2027-01-08').closed).toBeUndefined();
+    expect(applyPlace(away, found({ businessStatus: 'CLOSED_PERMANENTLY' }), '2026-12-22').closed).toBe('permanent');
+  });
+
   it('spots a rename: the same listing under another name', () => {
     expect(applyPlace(open, found({ displayName: { text: 'Ember' } }), '2026-12-21').nowCalled).toBe('Ember');
     expect(applyPlace(open, found({ displayName: { text: 'Kiln Soho' } }), '2026-12-21').nowCalled).toBeUndefined();
