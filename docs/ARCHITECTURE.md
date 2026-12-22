@@ -337,7 +337,9 @@ src/
   the results and their count leave it out unless it matches.
 - **The phone sheet**: dragging the head down dismisses it, up opens it in full, and
   tapping the grabber opens or folds it for those who cannot drag. In full it has one scroll, the
-  sheet's own. It keeps showing the last restaurant while it slides out (`leaving`).
+  sheet's own, and at the top of it a pull down from anywhere folds the sheet as the head
+  does. The browser decides with a gesture's first `touchmove` whether it is a scroll, so a
+  scroll that arrives at the top stays one, and it takes another pull to fold. It keeps showing the last restaurant while it slides out (`leaving`).
   Its height at rest is the one the free band is measured from, never the height
   mid-drag or in full, so the map does not move under it. Map buttons the sheet or the
   stations strip would half cover are put away until there is room.

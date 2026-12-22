@@ -205,6 +205,8 @@
   // whole entry without the map. The map is told only of the resting height, so
   // nothing under it moves while a finger is on the sheet.
   // How it stands is in `app.sheetExpanded`: the search field folds it, to show its results.
+  // In full, at the top of the entry, a pull down from anywhere on it does the same as
+  // one from the heading: there is nothing above to scroll to, so it can mean only that.
   let drag = $state(null); // { by } while a finger is moving it
   let touch = null;
 
@@ -214,7 +216,8 @@
 
   function onDragStart(event) {
     if (!app.mobileLayout || event.button || event.target.closest('.close-button')) return;
-    touch = { id: event.pointerId, y: event.clientY, at: event.timeStamp, last: event.clientY, speed: 0, height: sheetEl.offsetHeight };
+    if (app.sheetExpanded && event.pointerType === 'touch') return; // a pull, below
+    touch = { id: event.pointerId, y: event.clientY, at: event.timeStamp, last: event.clientY, speed: null, height: sheetEl.offsetHeight };
   }
 
   function onDragMove(event) {
@@ -226,24 +229,36 @@
       event.currentTarget.setPointerCapture(event.pointerId);
       touch.canExpand = !app.sheetExpanded && canExpand();
     }
-    const elapsed = event.timeStamp - touch.at;
-    if (elapsed > 0) touch.speed = 0.6 * ((event.clientY - touch.last) / elapsed) + 0.4 * touch.speed;
-    touch.at = event.timeStamp;
-    touch.last = event.clientY;
+    clock(touch, event.clientY, event.timeStamp);
     // Upwards with nothing more to show, it gives a little and springs back.
     drag = { by: by < 0 && !touch.canExpand ? -Math.sqrt(-by) : by };
   }
 
   function onDragEnd(event) {
     if (!touch || event.pointerId !== touch.id) return;
-    const { height, canExpand: growable } = touch;
-    // Held still before letting go is a place chosen, not a flick.
-    const speed = event.timeStamp - touch.at > 100 ? 0 : touch.speed;
+    const held = touch;
     touch = null;
+    letGo(held, event.timeStamp, event.type === 'pointercancel');
+  }
+
+  function clock(held, y, at) {
+    const elapsed = at - held.at;
+    if (elapsed > 0) {
+      const speed = (y - held.last) / elapsed;
+      // Smoothed, but not from a standstill: a short flick was over before it counted as one.
+      held.speed = held.speed === null ? speed : 0.6 * speed + 0.4 * held.speed;
+    }
+    held.at = at;
+    held.last = y;
+  }
+
+  function letGo({ height, canExpand: growable, speed: latest, at }, now, cancelled) {
+    // Held still before letting go is a place chosen, not a flick.
+    const speed = now - at > 100 ? 0 : latest;
     if (!drag) return;
     const { by } = drag;
     drag = null;
-    if (event.type === 'pointercancel') return;
+    if (cancelled) return;
     // From full, folding is a short way to go and easily undone.
     if (by > 0 && (speed > 0.5 || by > (app.sheetExpanded ? 100 : height * 0.3))) {
       if (app.sheetExpanded && by < height * 0.55) app.sheetExpanded = false;
@@ -252,6 +267,79 @@
       app.sheetExpanded = true;
     }
   }
+
+  // Touch events, not pointer ones: only a touchmove can tell the browser not to scroll,
+  // and only the first of a gesture, so that one decides whose it is.
+  $effect(() => {
+    const panel = sheetEl;
+    if (!panel || !app.mobileLayout || !app.sheetExpanded) return;
+    let pull = null;
+
+    const start = (event) => {
+      if (event.touches.length > 1) return cancel(event); // a pinch
+      const { clientX: x, clientY: y } = event.touches[0];
+      // Within a pixel: a phone can come to rest on a fraction of one.
+      pull = panel.scrollTop < 1 ? { x, y, at: event.timeStamp, last: y, speed: null, height: panel.offsetHeight, ours: false } : null;
+    };
+    const move = (event) => {
+      if (!pull) return;
+      const { clientX: x, clientY: y } = event.touches[0];
+      const by = y - pull.y;
+      if (!pull.ours) {
+        const across = Math.abs(x - pull.x);
+        if (!by && !across) return;
+        // Up is a scroll, across is the row of buttons, and selected words have handles to drag.
+        if (by <= across || !event.cancelable || !window.getSelection()?.isCollapsed) return void (pull = null);
+        pull.ours = true;
+      }
+      if (event.cancelable) event.preventDefault();
+      clock(pull, y, event.timeStamp);
+      if (drag || by >= 6) drag = { by: Math.max(0, by) }; // less is still a tap
+    };
+    const end = (event) => {
+      const held = pull;
+      pull = null;
+      if (held?.ours) letGo(held, event.timeStamp, false);
+    };
+    const cancel = (event) => {
+      const held = pull;
+      pull = null;
+      if (held?.ours) letGo(held, event.timeStamp, true);
+    };
+
+    panel.addEventListener('touchstart', start, { passive: true });
+    panel.addEventListener('touchmove', move, { passive: false });
+    panel.addEventListener('touchend', end);
+    panel.addEventListener('touchcancel', cancel);
+    return () => {
+      panel.removeEventListener('touchstart', start);
+      panel.removeEventListener('touchmove', move);
+      panel.removeEventListener('touchend', end);
+      panel.removeEventListener('touchcancel', cancel);
+      if (pull?.ours) drag = null; // folded some other way with the finger still down
+    };
+  });
+
+  // Folding cuts the entry short at once, so there is no taller sheet left for a CSS
+  // transition to shrink: it jumped. So the edge is taken from where it was, a finger's
+  // pull included, to where it comes to rest.
+  let folding = $state(false);
+  let wasFull = false;
+  $effect.pre(() => {
+    const folds = wasFull && !app.sheetExpanded && app.mobileLayout && app.selected;
+    wasFull = app.sheetExpanded;
+    const panel = sheetEl;
+    if (!folds || !panel || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const from = window.innerHeight - panel.getBoundingClientRect().top;
+    folding = true;
+    tick().then(() => {
+      for (const animation of panel.getAnimations()) animation.finish(); // straight to rest, to measure it
+      const height = (px) => ({ height: `${px}px`, maxHeight: `${px}px` });
+      const slide = panel.animate([height(from), height(panel.offsetHeight)], { duration: 320, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+      const done = () => (folding = false);
+      slide.finished.then(done, done);
+    });
+  });
 
   // Down moves the sheet; up lets it grow, which shows more of the entry as it goes.
   const dragStyle = $derived(
@@ -274,7 +362,7 @@
       app.detailsSheetTop = 0;
       return;
     }
-    if (app.sheetExpanded || drag) return; // the resting height is the one that counts
+    if (app.sheetExpanded || drag || folding) return; // the resting height is the one that counts
     // Never more than that, or folding it from full would report every height on the way.
     const measure = () => {
       const height = Math.min(panel.offsetHeight, window.innerHeight * 0.56, 470);
@@ -1401,6 +1489,11 @@
       touch-action: none;
       margin: 0 -16px;
       padding: 0 16px;
+    }
+
+    /* In full it is the top of what scrolls, so a swipe up that starts on it scrolls. */
+    .details-panel.expanded .sheet-head {
+      touch-action: pan-y;
     }
 
     /* The bar is 36×5; what can be pressed is the whole strip above the name. */
