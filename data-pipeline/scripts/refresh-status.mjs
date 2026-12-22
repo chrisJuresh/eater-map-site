@@ -206,6 +206,11 @@ export function applyPlace(record, place, today) {
     Object.entries({ ...special, ...specialFromCurrent(place.currentOpeningHours) }).filter(([d, text]) => d >= today && valid(parseSessions, text))
   );
   if (Object.keys(days).length) next.special = days;
+  // Few places tell Google about a winter break. One announced with an end date stands
+  // until then; the hours just learned are for afterwards.
+  if (closed === 'temporary' && until >= today) {
+    Object.assign(next, { closed, until }, since && { since }, note && { note }, source && { source });
+  }
   return next;
 }
 
