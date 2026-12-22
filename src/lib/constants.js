@@ -160,11 +160,15 @@ export const MARKER_RADIUS_STOPS = [
 /** The same for the Eater 38 shown on their own: so few that they can be big enough to
  *  find from across the city. Never bigger than a fanned dot, which they become. */
 export const LIST_RADIUS_STOPS = [
-  [11, 9],
-  [15, 11]
+  [11, 10],
+  [15, 11.5]
 ];
-/** Their one colour while they are on their own. */
-export const LIST_COLOR = '#e8472f';
+/** Their one colour while they are on their own, and that of the price on them. The tube
+ *  has taken most colours: this is neither a line's nor an ordinary restaurant's. */
+export const LIST_COLORS = {
+  light: { fill: '#1f2430', price: '#ffffff' },
+  dark: { fill: '#ffffff', price: '#1c1c1e' }
+};
 /** How far the map fades back behind them. */
 export const LIST_VEIL_OPACITY = 0.55;
 /** Opacity of their layers then, for closed, hours unknown and open: over a faded map

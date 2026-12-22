@@ -12,7 +12,7 @@
 //   a cross, not a dot
 // - the priced ("38 Best London") markers ON TOP of the regular ones. While they are the
 //   only ones shown (`grown`) the map fades back, and they are bigger, all one colour with
-//   a star, and named where there is room (geometry in names.js)
+//   with their price on them, and named where there is room (geometry in names.js)
 // - the selected marker drawn above everything, larger, in a dark ring of its own
 // - selecting a marker in a stack fans the stack open (geometry in fan.js)
 //
@@ -37,7 +37,7 @@ import {
   FAN_SPRING,
   GONE_MIN_RADIUS,
   GONE_SCALE,
-  LIST_COLOR,
+  LIST_COLORS,
   LIST_LAYER_OPACITY,
   LIST_RADIUS_STOPS,
   LIST_VEIL_OPACITY,
@@ -120,16 +120,9 @@ export function wrapName(name, measure) {
   return best.lines;
 }
 
-/** Five-pointed, its points on a circle of `radius`. */
-function starPath(ctx, x, y, radius) {
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const angle = (i * Math.PI) / 5 - Math.PI / 2;
-    const reach = i % 2 ? radius * 0.47 : radius;
-    ctx.lineTo(x + Math.cos(angle) * reach, y + Math.sin(angle) * reach);
-  }
-  ctx.closePath();
-}
+/** Size of the letters of a price, as a share of its dot's radius: as big as that many
+ *  signs can be and stay inside the circle. */
+const PRICE_SIZES = { $: 1.25, $$: 1.05, $$$: 0.84, $$$$: 0.67 };
 
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -893,17 +886,21 @@ export class MarkerRenderer {
   }
 
   colorOf(restaurant) {
-    return this.inkFor(restaurant.priceRange, this.statusOf(restaurant).faded, this.starred(restaurant));
+    return this.inkFor(restaurant.priceRange, this.statusOf(restaurant).faded, this.listed(restaurant));
   }
 
-  /** How far a dot has turned into a starred one, in few enough steps to keep a sprite
-   *  of each. */
-  starred(restaurant) {
+  /** How far a dot has taken on the look of the Eater 38 on their own, in few enough
+   *  steps to keep a sprite of each. */
+  listed(restaurant) {
     return inEater38(restaurant) ? Math.round(this.grown * 6) / 6 : 0;
   }
 
-  inkFor(priceRange, faded, star) {
-    const color = mixColors(markerColor(priceRange, Boolean(this.view.dark)), LIST_COLOR, star);
+  get listColors() {
+    return this.view.dark ? LIST_COLORS.dark : LIST_COLORS.light;
+  }
+
+  inkFor(priceRange, faded, listed) {
+    const color = mixColors(markerColor(priceRange, Boolean(this.view.dark)), this.listColors.fill, listed);
     return faded ? halfGrey(color) : color;
   }
 
@@ -919,16 +916,16 @@ export class MarkerRenderer {
   }
 
   spriteOf({ restaurant, motion }, radius) {
-    return this.getSprite(restaurant.priceRange, radius, this.lookOf(restaurant), Boolean(motion && motion.open > motion.active), this.starred(restaurant));
+    return this.getSprite(restaurant.priceRange, radius, this.lookOf(restaurant), Boolean(motion && motion.open > motion.active), this.listed(restaurant));
   }
 
   /** Sprites are cut at every fifth of a pixel: fine enough that a growing dot
    *  looks continuous, coarse enough that they are nearly always cached. */
-  getSprite(priceRange, exactRadius, kind = 'open', washed = false, star = 0) {
+  getSprite(priceRange, exactRadius, kind = 'open', washed = false, listed = 0) {
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const step = Math.round(exactRadius * 5);
     const dark = Boolean(this.view.dark);
-    const key = `${dark ? 'dark' : 'light'}-${priceRange || 'none'}-${step}-${dpr}-${kind}-${washed}-${star.toFixed(2)}`;
+    const key = `${dark ? 'dark' : 'light'}-${priceRange || 'none'}-${step}-${dpr}-${kind}-${washed}-${listed.toFixed(2)}`;
     const cached = this.spriteCache.get(key);
     if (cached) return cached;
 
@@ -960,24 +957,18 @@ export class MarkerRenderer {
     }
     ctx.beginPath();
     ctx.arc(center, center, radius, 0, Math.PI * 2);
-    ctx.fillStyle = this.inkFor(priceRange, kind === 'closed' || kind === 'paused', star);
+    ctx.fillStyle = this.inkFor(priceRange, kind === 'closed' || kind === 'paused', listed);
     ctx.fill();
     ctx.shadowColor = 'transparent';
     ctx.lineWidth = look.stroke;
     ctx.strokeStyle = this.inks.ring;
     ctx.stroke();
 
-    if (star) {
-      ctx.globalAlpha = star;
-      ctx.fillStyle = '#ffffff';
-      starPath(ctx, center, center + radius * 0.04, radius * 0.62);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-    if (priceRange && look.label && star < 1) {
-      const fontSize = (priceRange.length >= 4 ? 0.7 : 0.8) * Math.min(radius, 12);
-      ctx.globalAlpha = look.label * (1 - star);
-      ctx.fillStyle = dark && priceRange === '$$$$' ? '#1c1c1e' : '#ffffff';
+    if (priceRange && look.label) {
+      const usual = (priceRange.length >= 4 ? 0.7 : 0.8) * Math.min(radius, 12);
+      const fontSize = lerp(usual, PRICE_SIZES[priceRange] * radius, listed);
+      ctx.globalAlpha = look.label;
+      ctx.fillStyle = mixColors(dark && priceRange === '$$$$' ? '#1c1c1e' : '#ffffff', this.listColors.price, listed);
       ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
