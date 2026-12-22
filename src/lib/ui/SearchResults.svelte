@@ -118,9 +118,9 @@
       </div>
     {:else}
       <p class="none">
-        No{app.priceFilter === 'all' ? '' : ` ${app.priceFilter}`} restaurants match “{app.query.trim()}”
-        {#if app.priceFilter !== 'all'}
-          <button type="button" onclick={() => (app.priceFilter = 'all')}>Show every price</button>
+        {app.eater38 ? 'None of the Eater 38' : 'No restaurants'} match “{app.query.trim()}”
+        {#if app.eater38}
+          <button type="button" onclick={() => (app.eater38 = false)}>Search all restaurants</button>
         {/if}
       </p>
     {/if}
@@ -154,7 +154,7 @@
     position: absolute;
     top: calc(max(12px, env(safe-area-inset-top)) + var(--topbar-height, 48px) + 8px);
     left: 12px;
-    /* Clear the price filter in the bottom-left corner. */
+    /* Clear the filters in the bottom-left corner. */
     max-height: calc(100% - max(12px, env(safe-area-inset-top)) - var(--topbar-height, 48px) - 16px - max(12px, env(safe-area-inset-bottom)) - var(--control-h-sm));
     display: flex;
     flex-direction: column;

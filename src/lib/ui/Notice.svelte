@@ -1,6 +1,6 @@
 <script>
   /** One short message over the map, for something that would otherwise happen in
-   *  silence: no location, no such place, how few places a price leaves. */
+   *  silence: no location, no such place, which list you are looking at. */
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
 
@@ -78,12 +78,5 @@
     background: transparent;
     font-weight: var(--control-weight);
     cursor: pointer;
-  }
-
-  @media (max-width: 820px) {
-    /* Clear of both rows of filters. */
-    .notices {
-      bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) * 2 + 18px);
-    }
   }
 </style>

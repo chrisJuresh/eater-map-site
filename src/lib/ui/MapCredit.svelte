@@ -40,7 +40,7 @@
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
         open = false;
-        // One Escape per layer, as in RoadmapMenu.
+        // One Escape per layer, as in OpenFilter.
         event.stopPropagation();
       }
     };
@@ -69,11 +69,11 @@
 </div>
 
 <style>
-  /* A 22px glass pill centred against the bottom control row (price / roadmap).
+  /* A 22px glass pill in the corner, centred against the filters across the row.
      Folded, the links' column closes and leaves a 22px disc. */
   .credit {
     position: absolute;
-    right: 130px;
+    right: 12px;
     bottom: calc(max(12px, env(safe-area-inset-bottom)) + (var(--control-h-sm) - 22px) / 2);
     z-index: 8;
     display: grid;
@@ -86,7 +86,7 @@
     backdrop-filter: var(--glass-filter);
     box-shadow: var(--glass-rim);
     font-size: 11px;
-    transition: grid-template-columns 260ms var(--ease-out);
+    transition: grid-template-columns 260ms var(--ease-out), bottom 260ms var(--ease-out);
   }
 
   .credit.open {
@@ -157,11 +157,10 @@
     left: -10px;
   }
 
-  /* No room beside the filters: sit one gap above the bottom row. Also beside the
-     list on a small tablet or a phone on its side, where the pills hid the credit. */
-  @media (max-width: 1140px) {
-    .credit {
-      right: 12px;
+  /* A phone has room beside the filters for the disc but not for the words: open, it
+     sits one gap above them. */
+  @media (max-width: 820px) {
+    .credit.open {
       bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) + 6px);
     }
   }
