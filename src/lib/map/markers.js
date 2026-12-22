@@ -1,4 +1,7 @@
-// Canvas marker overlay.
+// The restaurant dots, as a layer of the map itself.
+// - drawn into the map's own WebGL canvas, so a dot and the street under it are always
+//   the same picture. They used to be on a second canvas over the map, and phones
+//   do not promise to show two canvases' frames together: the dots swam
 // - every marker white-ringed, drawn north to south so each ring cuts the dot
 //   behind it (a pile reads as scales, not a darker blot), and the whole layer
 //   composited at a flat MARKER_LAYER_OPACITY (0.8) so overlaps never darken
@@ -37,10 +40,13 @@ import {
 } from '../constants.js';
 import { closedRank } from '../data.js';
 import { fanExtent, layoutFan, stackOffset } from './fan.js';
+import { GlPainter } from './glPainter.js';
 
 function markerPriority(restaurant) {
   return restaurant?.priceRange ? 1 : 0;
 }
+
+const LAYER_ID = 'restaurant-dots';
 
 const OPEN = { state: 'open', faded: false };
 
@@ -58,6 +64,10 @@ function fanScale({ state, faded }) {
 
 /** Room around the selected dot's centre: the dot, its rings, and a margin. */
 const SELECTED_PAD = SELECTED_MARKER_RADIUS + SELECTED_RING + FAN_EDGE_PAD;
+
+/** How far anything drawn for a raised dot gets from its centre: the fan's plate, or
+ *  the selected dot with its rings and shadow. */
+const RAISED_REACH = Math.max(FAN_PLATE_RADIUS, SELECTED_PAD + 7);
 
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -109,7 +119,14 @@ function metersPerPixel(lat, z) {
   return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** z;
 }
 
-/** The overlay's own inks. In dark the ring is the map's ground rather than white: it
+/** How far out the user's position could be, in px; 0 if it does not say. */
+function accuracyRadius({ accuracy, lat }, z) {
+  return accuracy ? clamp(accuracy / metersPerPixel(lat, z), 10, 90) : 0;
+}
+
+const boxAround = ({ x, y }, reach) => ({ left: x - reach, right: x + reach, top: y - reach, bottom: y + reach });
+
+/** The layer's own inks. In dark the ring is the map's ground rather than white: it
  *  still cuts each dot out of the one behind, without a thousand bright circles. */
 const INKS = {
   light: {
@@ -130,26 +147,67 @@ const INKS = {
   }
 };
 
+/**
+ * Raised markers in groups that do not touch each other, each with the box it is
+ * drawn in. One picture per group: when the selection jumps across the screen, the dot
+ * settling and the dot growing do not need everything between them redrawn.
+ */
+export function clusterRaised(markers, reach = RAISED_REACH) {
+  const clusters = [];
+  for (const marker of markers) {
+    const { x, y, home } = marker;
+    let merged = {
+      markers: [marker],
+      box: {
+        left: Math.min(x, home.x) - reach,
+        right: Math.max(x, home.x) + reach,
+        top: Math.min(y, home.y) - reach,
+        bottom: Math.max(y, home.y) + reach
+      }
+    };
+    // Again from the start after each merge: the bigger box may reach another.
+    for (let i = 0; i < clusters.length; ) {
+      const { box, markers: others } = clusters[i];
+      const apart =
+        box.right <= merged.box.left || box.left >= merged.box.right || box.bottom <= merged.box.top || box.top >= merged.box.bottom;
+      if (apart) {
+        i += 1;
+        continue;
+      }
+      merged = {
+        markers: [...others, ...merged.markers],
+        box: {
+          left: Math.min(box.left, merged.box.left),
+          right: Math.max(box.right, merged.box.right),
+          top: Math.min(box.top, merged.box.top),
+          bottom: Math.max(box.bottom, merged.box.bottom)
+        }
+      };
+      clusters.splice(i, 1);
+      i = 0;
+    }
+    clusters.push(merged);
+  }
+  return clusters;
+}
+
 const RESTING = { x: 0, y: 0, open: 0, active: 0 };
 
 export class MarkerRenderer {
   /**
    * @param {object} opts
    * @param {import('maplibre-gl').Map} opts.map
-   * @param {HTMLCanvasElement} opts.canvas
    * @param {HTMLElement} opts.host - element whose size defines the viewport
    * @param {() => {restaurants: any[], selected: any, userLocation: any, root?: any, dark?: boolean, statuses?: Map<any, any>}} opts.read
    *   `statuses` maps a restaurant to its opening status; one that is missing is open.
    *   `root` is a tapped point on the rail network, pinned while its stations show
    * @param {(count: number) => void} [opts.onVisibleCount]
    */
-  constructor({ map, canvas, host, read, onVisibleCount }) {
+  constructor({ map, host, read, onVisibleCount }) {
     this.map = map;
-    this.canvas = canvas;
     this.host = host;
     this.read = read;
     this.onVisibleCount = onVisibleCount;
-    this.frame = 0;
     this.spriteCache = new Map();
     this.lastVisible = [];
     /** The open fan: { anchor, members }, or null. */
@@ -159,33 +217,52 @@ export class MarkerRenderer {
     /** id → where a dot is on its way to and from (see RESTING). */
     this.motion = new Map();
     this.lastTick = 0;
+    this.painter = null;
+    /** What `paint` puts on the map, worked out by `prepare`, and what from. */
+    this.scene = null;
+    this.sceneInputs = [];
+    /** The app's state for the length of a frame (see `view`). */
+    this.frameView = null;
+  }
+
+  /** The app's state. Read once a frame rather than once a dot: there are thousands. */
+  get view() {
+    return this.frameView ?? this.read();
   }
 
   get inks() {
-    return this.read().dark ? INKS.dark : INKS.light;
+    return this.view.dark ? INKS.dark : INKS.light;
   }
 
-  schedule() {
-    if (!this.canvas || !this.map || this.frame) return;
-    this.frame = requestAnimationFrame(() => {
-      this.frame = 0;
-      this.draw();
+  /** Put the dots on top of the map's current style. Call whenever a style loads:
+   *  a new one arrives without them, and one that was patched may have put layers
+   *  over them. */
+  attach() {
+    const { map } = this;
+    if (!map) return;
+    if (map.getLayer(LAYER_ID)) {
+      map.moveLayer(LAYER_ID);
+      return;
+    }
+    map.addLayer({
+      id: LAYER_ID,
+      type: 'custom',
+      // Also runs after a lost context, when everything made in the old one is gone.
+      onAdd: (_, gl) => (this.painter = new GlPainter(gl)),
+      prerender: () => this.prepare(),
+      render: () => this.paint()
     });
   }
 
-  /** Draw a pending frame now. Called as the map finishes painting, so the dots
-   *  move in the same frame as the streets under them instead of one behind. */
-  flush() {
-    if (!this.frame) return;
-    cancelAnimationFrame(this.frame);
-    this.frame = 0;
-    this.draw();
+  /** Ask for a frame. Not needed while the camera moves, since the map paints those
+   *  anyway; but once more when it stops, to draw everything sharp. */
+  schedule() {
+    this.map?.triggerRepaint();
   }
 
   destroy() {
-    if (this.frame) cancelAnimationFrame(this.frame);
-    this.frame = 0;
     this.fan = null;
+    this.painter = null;
     this.map = null;
   }
 
@@ -205,7 +282,7 @@ export class MarkerRenderer {
    */
   updateFan() {
     if (!this.map) return;
-    const { restaurants, selected } = this.read();
+    const { restaurants, selected } = this.view;
     const zoom = this.map.getZoom();
     const last = this.fanInputs;
     const reselected = last?.selected !== selected;
@@ -240,7 +317,7 @@ export class MarkerRenderer {
   /** Room `restaurant` will take up at `zoom` once selected, around its own
    *  position: its whole fan if it opens one, otherwise just the dot. */
   extentAt(restaurant, zoom) {
-    const layout = layoutFan(restaurant, this.read().restaurants, zoom);
+    const layout = layoutFan(restaurant, this.view.restaurants, zoom);
     return fanExtent(layout?.members ?? [{ x: 0, y: 0 }], SELECTED_PAD);
   }
 
@@ -249,7 +326,7 @@ export class MarkerRenderer {
   selectionBox() {
     if (!this.map) return null;
     this.updateFan();
-    const { selected } = this.read();
+    const { selected } = this.view;
     if (!selected) return null;
     const origin = this.homePx(this.fan?.anchor ?? selected);
     const extent = fanExtent(this.fan?.members ?? [{ x: 0, y: 0 }], SELECTED_PAD);
@@ -266,7 +343,7 @@ export class MarkerRenderer {
   /** Where every displaced or selected dot should end up. */
   motionTargets() {
     const targets = new Map();
-    const { selected } = this.read();
+    const { selected } = this.view;
     if (this.fan) {
       for (const m of this.fan.members) {
         targets.set(m.restaurant.id, { ...RESTING, x: m.x - m.homeX, y: m.y - m.homeY, open: 1 });
@@ -318,7 +395,7 @@ export class MarkerRenderer {
   // ---- Drawing ------------------------------------------------------------------
 
   statusOf(restaurant) {
-    return this.read().statuses?.get(restaurant) ?? OPEN;
+    return this.view.statuses?.get(restaurant) ?? OPEN;
   }
 
   /** Which layer a marker belongs on, bottom to top: 'closed', 'regular', 'priced',
@@ -339,7 +416,7 @@ export class MarkerRenderer {
   /** Every marker where it currently is on screen. Shared by drawing and hit
    *  testing, so what you press is always what you see. */
   placeMarkers() {
-    const { restaurants } = this.read();
+    const { restaurants } = this.view;
     return restaurants.map((restaurant) => {
       const home = this.homePx(restaurant);
       const motion = this.motion.get(restaurant.id) ?? null;
@@ -347,25 +424,38 @@ export class MarkerRenderer {
     });
   }
 
-  draw() {
-    const { map, canvas, host } = this;
-    if (!map || !canvas || !host) return;
+  /** First half of a frame, before the map paints: move the dots on, and draw the
+   *  ones at rest off screen. */
+  prepare() {
+    if (!this.map || !this.host || !this.painter) return;
+    this.frameView = this.read();
+    try {
+      this.arrange();
+    } finally {
+      this.frameView = null;
+    }
+  }
+
+  arrange() {
+    const { map, host, painter } = this;
     const width = host.clientWidth;
     const height = host.clientHeight;
-    if (!width || !height) return;
+    if (!width || !height) {
+      this.scene = null;
+      return;
+    }
 
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const targetWidth = Math.round(width * dpr);
-    const targetHeight = Math.round(height * dpr);
-    if (canvas.width !== targetWidth) canvas.width = targetWidth;
-    if (canvas.height !== targetHeight) canvas.height = targetHeight;
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
+    // The map also paints when no dot has changed, as its own tiles and labels fade
+    // in: most frames, on a slow connection. What was drawn for the last one still holds.
+    const { restaurants, statuses, selected, dark } = this.view;
+    const { lng, lat } = map.getCenter();
+    const camera = [map.getZoom(), lng, lat, map.getBearing(), map.getPitch()];
+    const { drawingBufferWidth, drawingBufferHeight } = painter.gl;
+    const screen = [painter, width, height, drawingBufferWidth, drawingBufferHeight, window.devicePixelRatio];
+    const inputs = [...camera, ...screen, restaurants, statuses, selected, dark];
+    const same = inputs.every((input, i) => input === this.sceneInputs[i]);
+    if (this.scene && same && !this.lastTick) return;
+    this.sceneInputs = inputs;
 
     // Coming from rest there is no meaningful "time since the last frame".
     const now = performance.now();
@@ -374,8 +464,6 @@ export class MarkerRenderer {
     const moving = this.step(seconds);
     this.lastTick = moving ? now : 0;
 
-    const { userLocation, root } = this.read();
-    const z = map.getZoom();
     const onScreen = ({ x, y }) =>
       x >= -MARKER_PADDING && x <= width + MARKER_PADDING && y >= -MARKER_PADDING && y <= height + MARKER_PADDING;
     const markers = this.placeMarkers().filter((marker) => onScreen(marker.home) || onScreen(marker));
@@ -387,45 +475,91 @@ export class MarkerRenderer {
 
     const layers = { closed: [], regular: [], priced: [], raised: [] };
     for (const marker of markers) layers[this.layerOf(marker)].push(marker);
-    const raisedMarkers = layers.raised;
-
-    // Each group onto an offscreen layer, then that layer at one flat opacity, so
-    // overlapping dots do not darken each other.
-    if (!this.layerCanvas) this.layerCanvas = document.createElement('canvas');
-    const layerCanvas = this.layerCanvas;
-    if (layerCanvas.width !== targetWidth) layerCanvas.width = targetWidth;
-    if (layerCanvas.height !== targetHeight) layerCanvas.height = targetHeight;
-    const layerCtx = layerCanvas.getContext('2d');
-    if (!layerCtx) return;
-    const radius = markerRadius(z);
-    this.drawPlate(ctx, raisedMarkers); // first, so it never dims a dot beside it
+    const radius = markerRadius(map.getZoom());
     // Shut for good goes at the very bottom.
     const isGone = (marker) => this.statusOf(marker.restaurant).state === 'gone';
     layers.closed.sort((a, b) => isGone(b) - isGone(a));
-    for (const [group, opacity] of [
-      [layers.closed, CLOSED_LAYER_OPACITY],
-      [[...layers.regular, ...layers.priced], MARKER_LAYER_OPACITY]
-    ]) {
-      if (!group.length) continue;
-      layerCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      layerCtx.clearRect(0, 0, width, height);
-      for (const marker of group) {
-        const gone = isGone(marker);
-        layerCtx.globalAlpha = gone ? GONE_OPACITY : 1;
-        this.drawMarker(layerCtx, marker, radius * (gone ? GONE_SCALE : 1));
-      }
-      layerCtx.globalAlpha = 1;
-      ctx.save();
-      ctx.globalAlpha = opacity;
-      ctx.drawImage(layerCanvas, 0, 0, width, height);
-      ctx.restore();
-    }
 
-    this.drawUserLocation(ctx, userLocation, z);
-    if (root) this.drawRoot(ctx, map.project([root.lng, root.lat]));
-    this.drawLegs(ctx, raisedMarkers, radius);
-    raisedMarkers.sort((a, b) => a.motion.active - b.motion.active); // stable: still north to south
-    for (const marker of raisedMarkers) {
+    // Each group off screen, to go on the map at one flat opacity, so overlapping
+    // dots do not darken each other.
+    painter.begin(width, height);
+    [layers.closed, [...layers.regular, ...layers.priced]].forEach((group, index) => {
+      const items = group.map((marker) => {
+        const gone = isGone(marker);
+        const sprite = this.spriteOf(marker, radius * (gone ? GONE_SCALE : 1));
+        return { sprite, x: marker.x, y: marker.y, alpha: gone ? GONE_OPACITY : 1 };
+      });
+      painter.prepareGroup(index, items);
+    });
+
+    this.scene = { width, height, radius, clusters: clusterRaised(layers.raised) };
+    if (moving) this.schedule();
+  }
+
+  /** Second half: everything onto the map, bottom to top. */
+  paint() {
+    if (!this.map || !this.painter || !this.scene) return;
+    this.frameView = this.read();
+    try {
+      this.compose();
+    } finally {
+      this.frameView = null;
+    }
+  }
+
+  compose() {
+    const { map, painter, scene } = this;
+    const { width, height, radius, clusters } = scene;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const { userLocation, root, dark } = this.view;
+    const theme = dark ? 'dark' : 'light';
+    const settled = !map.isMoving();
+    painter.begin(width, height);
+
+    const keys = clusters.map((cluster) => `${theme}|${radius.toFixed(2)}|${this.clusterKey(cluster)}`);
+    clusters.forEach(({ markers, box }, i) => {
+      // First, so it never dims a dot beside it.
+      if (!markers.some(({ motion }) => motion.open)) return;
+      painter.drawPatch(`plate-${i}`, { box, key: keys[i], paint: (ctx) => this.drawPlate(ctx, markers) }, dpr, settled);
+    });
+    painter.drawGroup(0, CLOSED_LAYER_OPACITY);
+    painter.drawGroup(1, MARKER_LAYER_OPACITY);
+
+    if (userLocation && hasCoordinates(userLocation)) {
+      const at = map.project([userLocation.lon, userLocation.lat]);
+      const accuracy = accuracyRadius(userLocation, map.getZoom());
+      const patch = {
+        box: boxAround(at, Math.max(accuracy + 1, 24)),
+        key: accuracy.toFixed(1),
+        paint: (ctx) => this.drawUserLocation(ctx, at, accuracy)
+      };
+      painter.drawPatch('user', patch, dpr, settled);
+    }
+    if (root) {
+      const at = map.project([root.lng, root.lat]);
+      painter.drawPatch('root', { box: boxAround(at, 8), key: theme, paint: (ctx) => this.drawRoot(ctx, at) }, dpr, settled);
+    }
+    clusters.forEach(({ markers, box }, i) => {
+      painter.drawPatch(`raised-${i}`, { box, key: keys[i], paint: (ctx) => this.drawRaised(ctx, markers, radius) }, dpr, settled);
+    });
+  }
+
+  /** Everything a cluster's picture depends on, apart from where on screen it is. */
+  clusterKey({ markers, box }) {
+    return markers
+      .map(({ restaurant, x, y, home, motion }) => {
+        const { state, faded } = this.statusOf(restaurant);
+        const numbers = [x - box.left, y - box.top, home.x - box.left, home.y - box.top, motion.open, motion.active];
+        return [restaurant.id, state, faded, ...numbers.map((n) => n.toFixed(2))].join();
+      })
+      .join(';');
+  }
+
+  /** The fanned and selected dots, with their lines. */
+  drawRaised(ctx, markers, radius) {
+    this.drawLegs(ctx, markers, radius);
+    const ordered = [...markers].sort((a, b) => a.motion.active - b.motion.active || a.y - b.y);
+    for (const marker of ordered) {
       const { open, active } = marker.motion;
       const { faded, state } = this.statusOf(marker.restaurant);
       const rest = faded ? CLOSED_LAYER_OPACITY * (state === 'gone' ? GONE_OPACITY : 1) : MARKER_LAYER_OPACITY;
@@ -438,11 +572,10 @@ export class MarkerRenderer {
         this.drawHalo(ctx, marker, size);
       }
       ctx.globalAlpha = lerp(rest, 1, Math.max(open, active));
-      this.drawMarker(ctx, marker, size);
+      const sprite = this.spriteOf(marker, size);
+      ctx.drawImage(sprite.canvas, marker.x - sprite.size / 2, marker.y - sprite.size / 2, sprite.size, sprite.size);
     }
     ctx.globalAlpha = 1;
-
-    if (moving) this.schedule();
   }
 
   /** A pale plate joined up behind the fanned dots, so they read as one group laid
@@ -528,7 +661,7 @@ export class MarkerRenderer {
   }
 
   colorOf(restaurant) {
-    const dark = Boolean(this.read().dark);
+    const dark = Boolean(this.view.dark);
     const { priceRange } = restaurant;
     return this.statusOf(restaurant).faded ? closedColor(priceRange, dark) : markerColor(priceRange, dark);
   }
@@ -544,15 +677,13 @@ export class MarkerRenderer {
     ctx.stroke();
   }
 
-  drawMarker(ctx, marker, radius) {
-    const { restaurant, motion } = marker;
+  spriteOf({ restaurant, motion }, radius) {
     const { faded, state } = this.statusOf(restaurant);
-    const sprite = this.getSprite(restaurant.priceRange, radius, {
+    return this.getSprite(restaurant.priceRange, radius, {
       closed: faded,
       pale: faded && Boolean(motion && motion.open > motion.active),
       badge: state === 'paused'
     });
-    ctx.drawImage(sprite.canvas, marker.x - sprite.size / 2, marker.y - sprite.size / 2, sprite.size, sprite.size);
   }
 
   /** Sprites are cut at every fifth of a pixel: fine enough that a growing dot
@@ -560,7 +691,7 @@ export class MarkerRenderer {
   getSprite(priceRange, exactRadius, { closed = false, pale = false, badge = false } = {}) {
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const step = Math.round(exactRadius * 5);
-    const dark = Boolean(this.read().dark);
+    const dark = Boolean(this.view.dark);
     const key = `${dark ? 'dark' : 'light'}-${priceRange || 'none'}-${step}-${dpr}-${closed}-${pale}-${badge}`;
     const cached = this.spriteCache.get(key);
     if (cached) return cached;
@@ -621,18 +752,11 @@ export class MarkerRenderer {
     return sprite;
   }
 
-  drawUserLocation(ctx, location, z) {
-    if (!location || !hasCoordinates(location) || !this.map) return;
-    const point = this.map.project([location.lon, location.lat]);
-    const x = point.x;
-    const y = point.y;
-
-    const accuracyRadius = location.accuracy ? clamp(location.accuracy / metersPerPixel(location.lat, z), 10, 90) : 0;
-
+  drawUserLocation(ctx, { x, y }, accuracy) {
     ctx.save();
-    if (accuracyRadius) {
+    if (accuracy) {
       ctx.beginPath();
-      ctx.arc(x, y, accuracyRadius, 0, Math.PI * 2);
+      ctx.arc(x, y, accuracy, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(37, 99, 235, 0.16)';
       ctx.fill();
       ctx.lineWidth = 1;
@@ -660,7 +784,7 @@ export class MarkerRenderer {
   hitTest(point, touch = false) {
     if (!this.map) return null;
     const extra = touch ? TOUCH_HIT_EXTRA : HIT_EXTRA;
-    const { selected } = this.read();
+    const { selected } = this.view;
     const candidates = [];
     for (const { restaurant, x, y } of this.placeMarkers()) {
       const distance = Math.hypot(point.x - x, point.y - y);
