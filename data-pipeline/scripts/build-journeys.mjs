@@ -26,7 +26,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readBuses } from './journeys-bus.mjs';
 import { readRiver } from './journeys-river.mjs';
-import { DAYS, get, inBox, ROOT } from './tfl.mjs';
+import { DAYS, get, hasTrains, ROOT } from './tfl.mjs';
 
 const OUT = join(ROOT, 'static', 'journeys.json');
 
@@ -39,6 +39,9 @@ const PLANNED = [
   'c2c', 'chiltern-railways', 'greater-anglia', 'great-northern', 'great-western-railway', 'southeastern',
   'southern', 'south-western-railway', 'thameslink', 'west-midlands-trains'
 ];
+/** Neighbours that TfL's routes leave out though trains run between them: Upminster to
+ *  Barking, without which c2c's main line has no way into London. */
+const UNLISTED = [['910GBARKING', '910GUPMNSTR']];
 /** The middle of a weekday, which `hours` is measured against. */
 const MIDDAY = [10, 11, 12, 13, 14, 15];
 const PLANNER_DATE = process.env.PLANNER_DATE ?? '20270112';
@@ -199,7 +202,7 @@ const otherId = new Map(); // stop -> the planner's own code for it
 const idsAt = []; // station -> its stops
 for (const stop of [...timetabled.flatMap((one) => one.stops), ...planned.flatMap(stopsOf)]) {
   const id = stop.stationId ?? stop.id;
-  if (indexByStop.has(id) || !inBox(stop)) continue;
+  if (indexByStop.has(id) || !hasTrains(stop)) continue;
   // An interchange is one place under several ids, tied together by its hub.
   const hub = stop.topMostParentId ?? id;
   if (!indexByHub.has(hub)) indexByHub.set(hub, stations.push([]) - 1);
@@ -233,7 +236,7 @@ for (const one of timetabled) {
 }
 
 // Neighbours on any route, once each.
-const pairs = new Map();
+const pairs = new Map(UNLISTED.map((pair) => [pair.join('>'), pair]));
 for (const { sequence } of planned.flat()) {
   for (const { naptanIds } of sequence.orderedLineRoutes) {
     const calls = naptanIds.filter((id) => indexByStop.has(id));
