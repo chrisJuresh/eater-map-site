@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FAN_GAP, SELECTED_MARKER_RADIUS, markerRadius } from '../constants.js';
-import { MarkerRenderer, clusterRaised, lookOf } from './markers.js';
+import { MarkerRenderer, clusterRaised, lookOf, wrapName } from './markers.js';
 
 // Restaurants are placed in px at zoom 16 around the middle of a fake map, whose
 // `project` is the real Web Mercator maths, so zooming spreads them as it would.
@@ -112,6 +112,31 @@ describe('tapping', () => {
 });
 
 describe('the Eater 38 on their own', () => {
+  // Letters 7px wide: there is no canvas here to measure them.
+  beforeAll(() => vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({ measureText: (text) => ({ width: text.length * 7 }) }) }) }));
+  afterAll(() => vi.unstubAllGlobals());
+
+  it('are named, and pressed by their names, until they are switched off', () => {
+    const [listed, plain] = [at('a', 0, 0, { priceRange: '$$', name: 'Planque' }), at('b', 0, 90, { name: 'Other' })];
+    const { view, renderer, run } = setup([listed, plain]);
+    run();
+    expect(renderer.names.size).toBe(0);
+    view.eater38 = true;
+    run();
+    expect([...renderer.names]).toEqual([['a', { side: 'right', alpha: 1 }]]);
+    expect(renderer.hitTest({ x: 200 + 55, y: 200 })).toBe(listed);
+    view.eater38 = false;
+    run();
+    expect(renderer.names.size).toBe(0);
+    expect(renderer.hitTest({ x: 200 + 55, y: 200 })).toBe(null);
+  });
+
+  it('have long names on two lines, split where they come out shortest', () => {
+    const measure = (text) => text.length * 7;
+    expect(wrapName('Ikoyi', measure)).toEqual(['Ikoyi']);
+    expect(wrapName('St John Bread and Wine', measure)).toEqual(['St John Bread', 'and Wine']);
+  });
+
   it('grow, without jumping, and the rest never do', () => {
     const [listed, plain] = [at('a', 0, 0, { priceRange: '$$' }), at('b', 90)];
     const { view, renderer, run } = setup([listed, plain], { zoom: 10 });
