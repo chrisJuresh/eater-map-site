@@ -375,14 +375,14 @@
     <h1 class="display-name" tabindex="-1">{#if namePre}<span class="name-affix">{namePre}</span>{/if}<span class="name-core">{nameCore}</span>{#if namePost}<span class="name-affix">{namePost}</span>{/if}</h1>
     <div class="meta-row">
       {#if google?.rating}
-        <span role="img" aria-label={`Rated ${google.rating.toFixed(1)} out of 5 by ${google.ratings.toLocaleString()} on Google Maps`}
+        <span class="whole" role="img" aria-label={`Rated ${google.rating.toFixed(1)} out of 5 by ${google.ratings.toLocaleString()} on Google Maps`}
           ><span class="star">★</span> {google.rating.toFixed(1)} ({google.ratings.toLocaleString()})</span
         >
       {/if}
       {#if google?.kind}<span>{google.kind}</span>{/if}
-      {#if price}<span>{price}</span>{/if}
-      {#if selected.openFor}<span>{selected.openFor}</span>{/if}
+      {#if price}<span class="whole">{price}</span>{/if}
       {#if google?.rating || google?.kind || google?.price}<span class="credit" translate="no">Google Maps</span>{/if}
+      {#if selected.openFor}<span>{selected.openFor}</span>{/if}
     </div>
     </div>
     {#if selected.nowCalled}
@@ -760,7 +760,8 @@
     font-weight: 400;
   }
 
-  .meta-row > span {
+  .meta-row .whole,
+  .meta-row .credit {
     white-space: nowrap;
   }
 
