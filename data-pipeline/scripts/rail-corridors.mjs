@@ -303,13 +303,13 @@ export function mergePaths(items, reach, { step = Math.max(6, reach / 3), turn =
       previous = best;
     }
   }
-  meetAgain(graph, trails, step);
+  meetAgain(graph, trails, reach, step);
   return graph;
 }
 
 // Where one path of a line ends on another, each may have been snapped to a different node,
 // leaving a gap. Make those one node.
-function meetAgain(graph, trails, step) {
+function meetAgain(graph, trails, reach, step) {
   const key = (line, p) => `${line}|${p[0].toFixed(1)},${p[1].toFixed(1)}`;
   const at = new Map();
   for (const one of trails) for (const p of [one.path[0], one.path[one.path.length - 1]]) at.set(key(one.line, p), []);
@@ -331,7 +331,7 @@ function meetAgain(graph, trails, step) {
           if (away < off) [to, off] = [now(id), away];
         }
         const apart = dist(graph.nodes[from].p, graph.nodes[to].p);
-        if (from === to || graph.joined(from, to, one.line, 1.5 * apart + 2 * step)) continue;
+        if (from === to || apart > reach || graph.joined(from, to, one.line, 1.5 * apart + 2 * step)) continue;
         graph.absorb(to, from);
         into.set(from, to);
       }
@@ -572,12 +572,12 @@ export function fold(graph, reach, { apart = 2.4, longest = 70 } = {}) {
   return graph;
 }
 
-/** Merge, tidy, and go again on the result until it settles. */
-export function corridors(items, reach, { passes = 3, stub, apart, ...options } = {}) {
+/** Merge, tidy, and go again on the result until it settles. `give`: how far relax may move it. */
+export function corridors(items, reach, { passes = 3, stub, apart, give = reach, ...options } = {}) {
   let current = items;
   for (let pass = 0, graph; pass < passes; pass++) {
     graph = tidy(fold(tidy(mergePaths(current, reach, options), reach, stub), reach, { apart }), reach, stub);
-    if (pass === passes - 1) return relax(graph, reach);
+    if (pass === passes - 1) return relax(graph, give);
     current = toChains(graph).flatMap(({ path, lines }) => lines.map((line) => ({ line, path })));
     // Whole runs again, not the pieces between junctions.
     const byLine = new Map();

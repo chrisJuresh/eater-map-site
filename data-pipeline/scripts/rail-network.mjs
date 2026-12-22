@@ -23,6 +23,9 @@ export const LEVELS = [
   { track: 60, beside: 28, band: 12, simplify: 3 },
   { track: 60, beside: 12, band: 3.5, simplify: 1.5 }
 ];
+/** The furthest a corridor is moved to smooth it. More cuts the corner off a tight hook, such
+ *  as the DLR's at Gallions Reach. */
+const GIVE = 80;
 /** Shorter than this and off the end of a line that carries on, it is a platform. */
 const PLATFORM = 500;
 
@@ -81,7 +84,7 @@ function strokesAt(lines, level) {
   const { beside, band, simplify: tolerance } = LEVELS[level];
   // `apart` is tighter than for one line's own tracks: another line's corridor a few
   // streets over is not this line's (the Central line at Bank, seen from far out).
-  const chains = toChains(corridors(lines.flatMap(({ merged }, line) => merged[level].map((path) => ({ line, path }))), beside, { least: 7 * beside, apart: 1.2 }));
+  const chains = toChains(corridors(lines.flatMap(({ merged }, line) => merged[level].map((path) => ({ line, path }))), beside, { least: 7 * beside, apart: 1.2, give: Math.min(beside, GIVE) }));
   // TfL's together, then by name: the same order wherever nothing else decides it.
   const rank = lines.map((line, i) => [i, `${line.tfl ? 0 : 1}${line.name}`]).sort((a, b) => (a[1] < b[1] ? -1 : 1));
   const place = new Map(rank.map(([line], i) => [line, i]));
