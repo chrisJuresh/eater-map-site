@@ -100,6 +100,8 @@
         restaurants: app.filtered,
         statuses: app.statuses,
         selected: app.selected,
+        searching: Boolean(app.searchText),
+        anyTime: app.when === 'any',
         userLocation: app.userLocation,
         dark: app.dark,
         // Docked, the stations no longer sit at the point they are measured from,

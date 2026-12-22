@@ -2,8 +2,9 @@
 // - every marker white-ringed, drawn north to south so each ring cuts the dot
 //   behind it (a pile reads as scales, not a darker blot), and the whole layer
 //   composited at a flat MARKER_LAYER_OPACITY (0.8) so overlaps never darken
-// - restaurants you would find closed on a fainter layer of their own, UNDER that
-//   one, at half their colour (see opening.js)
+// - four looks, one per answer to "can I eat there?" (`lookOf`): solid = yes,
+//   pale = nobody knows, small and faint = not then, a cross = shut for good. WHY
+//   it is closed is for the details sheet: on the map it changes nothing.
 // - the priced ("38 Best London") markers ON TOP of the regular ones
 // - the selected marker drawn above everything, larger, in a dark ring of its own
 // - selecting a marker in a stack fans the stack open (geometry in fan.js)
@@ -23,8 +24,9 @@ import {
   FAN_PLATE_OPACITY,
   FAN_PLATE_RADIUS,
   FAN_SPRING,
-  GONE_OPACITY,
+  CLOSED_SCALE,
   GONE_SCALE,
+  GONE_ZOOM,
   MARKER_LAYER_OPACITY,
   MARKER_PADDING,
   SELECTED_MARKER_RADIUS,
@@ -43,6 +45,16 @@ function markerPriority(restaurant) {
 }
 
 const OPEN = { state: 'open', faded: false };
+
+/** What a dot says: 'open', 'check' (hours unknown, or signs it may have closed),
+ *  'closed' (for whatever reason) or 'gone' (for good). */
+export function lookOf({ state, faded }, restaurant, anyTime = false) {
+  if (state === 'gone') return 'gone';
+  if (faded) return 'closed';
+  return (state === 'unknown' && !anyTime) || restaurant?.mayHaveClosed ? 'check' : 'open';
+}
+
+const LOOK_SCALE = { open: 1, check: 1, closed: CLOSED_SCALE, gone: GONE_SCALE };
 
 // Hit tolerance (px) added to a marker's radius. Coarse pointers (thumbs) get a
 // much larger target than a mouse cursor.
@@ -84,25 +96,6 @@ function markerLook(radius) {
     shadowAlpha: along([[3.6, 0], [6, 0.18], [10, 0.22], [15, 0.34]], radius),
     label: along([[7.5, 0], [9, 1]], radius)
   };
-}
-
-/** Radius of the temporarily-closed badge, as a share of its dot's. */
-const BADGE_SCALE = 0.55;
-
-/** The amber warning on a restaurant that is shut for now: an exclamation mark, or
- *  just the amber where a mark would be too small to read. */
-function drawBadge(ctx, x, y, radius, ring) {
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fillStyle = '#ff9500';
-  ctx.fill();
-  ctx.lineWidth = Math.min(1.5, radius * 0.3);
-  ctx.strokeStyle = ring;
-  ctx.stroke();
-  if (radius < 3.5) return;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(x - radius * 0.13, y - radius * 0.58, radius * 0.26, radius * 0.68);
-  ctx.fillRect(x - radius * 0.13, y + radius * 0.28, radius * 0.26, radius * 0.26);
 }
 
 function metersPerPixel(lat, z) {
@@ -205,7 +198,8 @@ export class MarkerRenderer {
    */
   updateFan() {
     if (!this.map) return;
-    const { restaurants, selected } = this.read();
+    const { selected } = this.read();
+    const restaurants = this.shown();
     const zoom = this.map.getZoom();
     const last = this.fanInputs;
     const reselected = last?.selected !== selected;
@@ -240,7 +234,7 @@ export class MarkerRenderer {
   /** Room `restaurant` will take up at `zoom` once selected, around its own
    *  position: its whole fan if it opens one, otherwise just the dot. */
   extentAt(restaurant, zoom) {
-    const layout = layoutFan(restaurant, this.read().restaurants, zoom);
+    const layout = layoutFan(restaurant, this.shown(), zoom);
     return fanExtent(layout?.members ?? [{ x: 0, y: 0 }], SELECTED_PAD);
   }
 
@@ -321,11 +315,30 @@ export class MarkerRenderer {
     return this.read().statuses?.get(restaurant) ?? OPEN;
   }
 
-  /** Which layer a marker belongs on, bottom to top: 'closed', 'regular', 'priced',
-   *  or 'raised' for one in a fan or selected. */
+  lookOf(restaurant) {
+    return lookOf(this.statusOf(restaurant), restaurant, this.read().anyTime);
+  }
+
+  /** The restaurants on the map: all but those shut for good, until you are close
+   *  in. One you have searched for or selected always shows. The same array until
+   *  something changes, because the fan is worked out again for a new one. */
+  shown() {
+    const { restaurants, statuses, selected, searching } = this.read();
+    const all = searching || !statuses || this.map.getZoom() > GONE_ZOOM[0];
+    const last = this.shownInputs;
+    if (last && last.restaurants === restaurants && last.statuses === statuses && last.selected === selected && last.all === all) return this.shownList;
+    this.shownInputs = { restaurants, statuses, selected, all };
+    const list = all ? restaurants : restaurants.filter((r) => r === selected || this.lookOf(r) !== 'gone');
+    if (!this.shownList || list.length !== this.shownList.length || list.some((r, i) => r !== this.shownList[i])) this.shownList = list;
+    return this.shownList;
+  }
+
+  /** Which layer a marker belongs on, bottom to top: 'gone', 'closed', 'check',
+   *  'regular', 'priced', or 'raised' for one in a fan or selected. */
   layerOf({ restaurant, motion }) {
     if (motion && (motion.open > 0 || motion.active > 0)) return 'raised';
-    if (this.statusOf(restaurant).faded) return 'closed';
+    const look = this.lookOf(restaurant);
+    if (look !== 'open') return look;
     return restaurant.priceRange ? 'priced' : 'regular';
   }
 
@@ -339,8 +352,7 @@ export class MarkerRenderer {
   /** Every marker where it currently is on screen. Shared by drawing and hit
    *  testing, so what you press is always what you see. */
   placeMarkers() {
-    const { restaurants } = this.read();
-    return restaurants.map((restaurant) => {
+    return this.shown().map((restaurant) => {
       const home = this.homePx(restaurant);
       const motion = this.motion.get(restaurant.id) ?? null;
       return { restaurant, home, motion, x: home.x + (motion?.x ?? 0), y: home.y + (motion?.y ?? 0) };
@@ -385,7 +397,7 @@ export class MarkerRenderer {
     // same way: a consistent scale pattern instead of arbitrary stacking.
     markers.sort((a, b) => a.y - b.y);
 
-    const layers = { closed: [], regular: [], priced: [], raised: [] };
+    const layers = { gone: [], closed: [], check: [], regular: [], priced: [], raised: [] };
     for (const marker of markers) layers[this.layerOf(marker)].push(marker);
     const raisedMarkers = layers.raised;
 
@@ -399,22 +411,17 @@ export class MarkerRenderer {
     if (!layerCtx) return;
     const radius = markerRadius(z);
     this.drawPlate(ctx, raisedMarkers); // first, so it never dims a dot beside it
-    // Shut for good goes at the very bottom.
-    const isGone = (marker) => this.statusOf(marker.restaurant).state === 'gone';
-    layers.closed.sort((a, b) => isGone(b) - isGone(a));
+    const { searching } = this.read();
+    const goneOpacity = MARKER_LAYER_OPACITY * (searching ? 1 : clamp((z - GONE_ZOOM[0]) / (GONE_ZOOM[1] - GONE_ZOOM[0]), 0, 1));
     for (const [group, opacity] of [
+      [layers.gone, goneOpacity],
       [layers.closed, CLOSED_LAYER_OPACITY],
-      [[...layers.regular, ...layers.priced], MARKER_LAYER_OPACITY]
+      [[...layers.check, ...layers.regular, ...layers.priced], MARKER_LAYER_OPACITY]
     ]) {
       if (!group.length) continue;
       layerCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       layerCtx.clearRect(0, 0, width, height);
-      for (const marker of group) {
-        const gone = isGone(marker);
-        layerCtx.globalAlpha = gone ? GONE_OPACITY : 1;
-        this.drawMarker(layerCtx, marker, radius * (gone ? GONE_SCALE : 1));
-      }
-      layerCtx.globalAlpha = 1;
+      for (const marker of group) this.drawMarker(layerCtx, marker, radius * LOOK_SCALE[this.lookOf(marker.restaurant)]);
       ctx.save();
       ctx.globalAlpha = opacity;
       ctx.drawImage(layerCanvas, 0, 0, width, height);
@@ -428,8 +435,9 @@ export class MarkerRenderer {
     for (const marker of raisedMarkers) {
       const { open, active } = marker.motion;
       const { faded, state } = this.statusOf(marker.restaurant);
-      const rest = faded ? CLOSED_LAYER_OPACITY * (state === 'gone' ? GONE_OPACITY : 1) : MARKER_LAYER_OPACITY;
-      const restRadius = state === 'gone' ? radius * GONE_SCALE : radius;
+      const look = this.lookOf(marker.restaurant);
+      const rest = look === 'gone' ? goneOpacity : look === 'closed' ? CLOSED_LAYER_OPACITY : MARKER_LAYER_OPACITY;
+      const restRadius = radius * LOOK_SCALE[look];
       const scale = fanScale({ state, faded });
       // A closed one is smaller when selected too, but only half as much.
       const size = lerp(lerp(restRadius, FAN_MARKER_RADIUS * scale, open), SELECTED_MARKER_RADIUS * lerp(1, scale, 0.5), active);
@@ -546,22 +554,21 @@ export class MarkerRenderer {
 
   drawMarker(ctx, marker, radius) {
     const { restaurant, motion } = marker;
-    const { faded, state } = this.statusOf(restaurant);
+    const look = this.lookOf(restaurant);
     const sprite = this.getSprite(restaurant.priceRange, radius, {
-      closed: faded,
-      pale: faded && Boolean(motion && motion.open > motion.active),
-      badge: state === 'paused'
+      look,
+      pale: look === 'closed' && Boolean(motion && motion.open > motion.active)
     });
     ctx.drawImage(sprite.canvas, marker.x - sprite.size / 2, marker.y - sprite.size / 2, sprite.size, sprite.size);
   }
 
   /** Sprites are cut at every fifth of a pixel: fine enough that a growing dot
    *  looks continuous, coarse enough that they are nearly always cached. */
-  getSprite(priceRange, exactRadius, { closed = false, pale = false, badge = false } = {}) {
+  getSprite(priceRange, exactRadius, { look: kind = 'open', pale = false } = {}) {
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const step = Math.round(exactRadius * 5);
     const dark = Boolean(this.read().dark);
-    const key = `${dark ? 'dark' : 'light'}-${priceRange || 'none'}-${step}-${dpr}-${closed}-${pale}-${badge}`;
+    const key = `${dark ? 'dark' : 'light'}-${priceRange || 'none'}-${step}-${dpr}-${kind}-${pale}`;
     const cached = this.spriteCache.get(key);
     if (cached) return cached;
 
@@ -569,8 +576,7 @@ export class MarkerRenderer {
     const look = markerLook(radius);
     // Just enough margin for the ring and shadow. Zoomed out there are well over a
     // thousand of these per frame, and blank margin costs as much as ink.
-    const badgeSize = badge ? radius * BADGE_SCALE : 0;
-    const size = Math.max(radius + look.stroke / 2 + look.shadowBlur + look.shadowY + 1, radius * 0.7 + badgeSize + 1) * 2;
+    const size = (radius + look.stroke / 2 + look.shadowBlur + look.shadowY + 1) * 2;
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(size * dpr);
     canvas.height = Math.ceil(size * dpr);
@@ -587,17 +593,39 @@ export class MarkerRenderer {
     }
     ctx.beginPath();
     ctx.arc(center, center, radius, 0, Math.PI * 2);
-    ctx.fillStyle = closed ? closedColor(priceRange, dark) : markerColor(priceRange, dark);
+    const color = kind === 'open' || kind === 'check' ? markerColor(priceRange, dark) : closedColor(priceRange, dark);
+    ctx.fillStyle = kind === 'gone' ? this.inks.ring : color;
     ctx.fill();
     ctx.shadowColor = 'transparent';
     ctx.lineWidth = look.stroke;
     ctx.strokeStyle = this.inks.ring;
     ctx.stroke();
+    if (kind === 'check') {
+      // Washed out inside a thin outline. Never a white centre: that is a station.
+      ctx.beginPath();
+      ctx.arc(center, center, radius - look.stroke / 2 - Math.max(0.8, radius * 0.16), 0, Math.PI * 2);
+      ctx.globalAlpha = 0.68;
+      ctx.fillStyle = this.inks.ring;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    if (kind === 'gone') {
+      const arm = radius * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(center - arm, center - arm);
+      ctx.lineTo(center + arm, center + arm);
+      ctx.moveTo(center + arm, center - arm);
+      ctx.lineTo(center - arm, center + arm);
+      ctx.lineWidth = Math.max(1, radius * 0.28);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = `rgba(${this.inks.leg}, 0.75)`;
+      ctx.stroke();
+    }
 
-    if (priceRange && look.label) {
+    if (priceRange && look.label && kind !== 'gone') {
       const fontSize = (priceRange.length >= 4 ? 0.7 : 0.8) * Math.min(radius, 12);
       ctx.globalAlpha = look.label;
-      ctx.fillStyle = dark && priceRange === '$$$$' ? '#1c1c1e' : '#ffffff';
+      ctx.fillStyle = kind === 'check' ? color : dark && priceRange === '$$$$' ? '#1c1c1e' : '#ffffff';
       ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -614,7 +642,6 @@ export class MarkerRenderer {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    if (badgeSize >= 1) drawBadge(ctx, center + radius * 0.7, center - radius * 0.7, badgeSize, this.inks.ring);
 
     const sprite = { canvas, size };
     this.spriteCache.set(key, sprite);

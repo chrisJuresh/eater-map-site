@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FAN_GAP, SELECTED_MARKER_RADIUS } from '../constants.js';
-import { MarkerRenderer } from './markers.js';
+import { MarkerRenderer, lookOf } from './markers.js';
 
 // Restaurants are placed in px at zoom 16 around the middle of a fake map, whose
 // `project` is the real Web Mercator maths, so zooming spreads them as it would.
@@ -34,7 +34,7 @@ function setup(restaurants, { zoom = 16, statuses } = {}) {
     map,
     canvas: {},
     host: {},
-    read: () => ({ restaurants: view.restaurants, selected: view.selected, userLocation: null, statuses })
+    read: () => ({ restaurants: view.restaurants, selected: view.selected, searching: view.searching, userLocation: null, statuses })
   });
   /** Run the animation: `frames` of 1/60s, or until it comes to rest. */
   const run = (frames = 400) => {
@@ -78,6 +78,30 @@ describe('tapping', () => {
     expect(['a', 'b', 'c'].map(layer)).toEqual(['closed', 'priced', 'regular']);
     select(shut);
     expect(layer('a')).toBe('raised');
+  });
+
+  it('leaves out a restaurant shut for good until street level, unless searched for or selected', () => {
+    const [gone, open] = [at('gone'), at('open', 90)];
+    const statuses = new Map([[gone, { state: 'gone', faded: true }]]);
+    const { view, renderer, placed } = setup([gone, open], { zoom: 14, statuses });
+    expect(Object.keys(placed())).toEqual(['open']);
+    expect(renderer.hitTest({ x: 200, y: 200 })).toBe(null);
+    view.selected = gone;
+    expect(Object.keys(placed())).toEqual(['gone', 'open']);
+    view.selected = null;
+    view.searching = true;
+    expect(Object.keys(placed())).toEqual(['gone', 'open']);
+    view.searching = false;
+    view.zoom = 16;
+    expect(Object.keys(placed())).toEqual(['gone', 'open']);
+  });
+
+  it('does not draw a restaurant as open when nobody knows that it is', () => {
+    expect(lookOf({ state: 'open', faded: false }, {})).toBe('open');
+    expect(lookOf({ state: 'open', faded: false }, { mayHaveClosed: true })).toBe('check');
+    expect(lookOf({ state: 'unknown', faded: false }, {})).toBe('check');
+    expect(lookOf({ state: 'unknown', faded: false }, {}, true)).toBe('open'); // any time: hours do not matter
+    for (const state of ['shut', 'late', 'paused']) expect(lookOf({ state, faded: true }, {})).toBe('closed');
   });
 
   it('presses a fanned dot where it is drawn, not where it came from', () => {

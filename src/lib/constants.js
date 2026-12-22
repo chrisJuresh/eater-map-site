@@ -126,10 +126,14 @@ export const MARKER_PADDING = 48;
 export const MARKER_LAYER_OPACITY = 0.8;
 /** Restaurants you would find closed: their own layer, under every open one, at
  *  this opacity and half their colour. */
-export const CLOSED_LAYER_OPACITY = 0.38;
-/** Shut for good is quieter still: fainter within that layer, and smaller. */
-export const GONE_OPACITY = 0.6;
-export const GONE_SCALE = 0.72;
+export const CLOSED_LAYER_OPACITY = 0.45;
+/** ...and smaller. Size still tells them apart where the map behind is as pale. */
+export const CLOSED_SCALE = 0.72;
+/** Shut for good is no use to anyone choosing where to eat, so it is left off the
+ *  map until you are down at street level, where it answers "what was this?". It
+ *  fades in as a small cross over this range of zooms. */
+export const GONE_ZOOM = [15, 15.6];
+export const GONE_SCALE = 0.5;
 /** Dot radius by zoom, interpolated between these stops so a dot grows and
  *  shrinks with the pinch. It used to step at zoom 12 and 14, which snapped every
  *  dot on the map to a new size mid-gesture. */
