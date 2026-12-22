@@ -5,7 +5,7 @@
 
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import { BASEMAP_HANDOFF_ZOOM, ONLINE_TILE_URL } from '../constants.js';
-import { lineColorOnDark, toHex, toRgb } from '../theme.js';
+import { isDark, lineColorOnDark, toHex, toRgb } from '../theme.js';
 
 function assetUrl(path) {
   const origin = typeof location !== 'undefined' ? location.origin : '';
@@ -139,12 +139,14 @@ const railLayers = (dark) => [
  * along with that page. Re-apply after a `setStyle` — the swap rebuilds the paint.
  */
 export function setRailOpacityScale(map, scale) {
+  // Only the copy that is showing (see `themed`).
+  const shown = isDark() ? DARK_COPY : '';
   const builders = {
     'rail-base': baseOpacity,
     'rail-nr-casing': lineOpacity,
-    'rail-nr': lineOpacity,
+    [`rail-nr${shown}`]: lineOpacity,
     'rail-tfl-casing': lineOpacity,
-    'rail-tfl': lineOpacity
+    [`rail-tfl${shown}`]: lineOpacity
   };
   for (const [id, build] of Object.entries(builders)) {
     if (map?.getLayer(id)) map.setPaintProperty(id, 'line-opacity', build(scale));
@@ -345,8 +347,30 @@ function composeTransit(baseLayers, dark) {
   return [...nonSymbols, ...railLayers(dark), stationDotLayer(dark), ...symbols, stationLabelLayer(dark)];
 }
 
-/** Offline: bundled GB tiles (coarse country + detailed restaurant areas). */
-export function buildLocalStyle(dark = false) {
+// ---- Switching theme without a wait ---------------------------------------------
+// MapLibre changes a plain colour on the next frame, but one that is read from the
+// feature (parks by kind, rail lines by operator) is baked into every tile, and
+// changing it rebuilds them all: on a phone the parks turned long after the rest. So
+// each of those layers is in the style twice, once per theme, and only the opacity
+// differs. Both are baked when a tile loads, and a layer at 0 is not drawn.
+const DARK_COPY = '-dark';
+const READS_FEATURE = /"(get|has|geometry-type)"/;
+
+function themed(buildLayers, dark) {
+  const night = buildLayers(true);
+  return buildLayers(false).flatMap((day, i) => {
+    const baked = Object.keys(day.paint ?? {}).some((key) => {
+      const [a, b] = [day, night[i]].map((l) => JSON.stringify(l.paint[key]));
+      return a !== b && READS_FEATURE.test(a + b);
+    });
+    if (!baked) return dark ? night[i] : day;
+    const opacity = `${day.type}-opacity`;
+    const copy = (layer, id, shown) => ({ ...layer, id, paint: { ...layer.paint, [opacity]: shown ? (layer.paint[opacity] ?? 1) : 0 } });
+    return [copy(day, day.id, !dark), copy(night[i], day.id + DARK_COPY, dark)];
+  });
+}
+
+function localLayers(dark) {
   const flavor = buildFlavor(dark);
   // Coarse whole-country tiles below the handoff zoom; detailed restaurant-area
   // tiles at/above it. Namespacing keeps the two layer sets' ids unique.
@@ -359,7 +383,15 @@ export function buildLocalStyle(dark = false) {
     id: `detail_${layer.id}`,
     minzoom: Math.max(layer.minzoom ?? 0, BASEMAP_HANDOFF_ZOOM)
   }));
+  // Drop the opaque background layer so undownloaded voids stay transparent
+  // and reveal the "offline" watermark on the map container behind the canvas.
+  return composeTransit([...gbLayers, ...detailLayers].filter((l) => !/(^|_)background$/.test(l.id)), dark);
+}
 
+const onlineLayers = (dark) => composeTransit(layers('world', buildFlavor(dark), { lang: 'en' }), dark);
+
+/** Offline: bundled GB tiles (coarse country + detailed restaurant areas). */
+export function buildLocalStyle(dark = false) {
   return {
     version: 8,
     glyphs: assetUrl('/basemap/fonts/{fontstack}/{range}.pbf'),
@@ -376,15 +408,12 @@ export function buildLocalStyle(dark = false) {
       },
       tube: TUBE_SOURCE
     },
-    // Drop the opaque background layer so undownloaded voids stay transparent
-    // and reveal the "offline" watermark on the map container behind the canvas.
-    layers: composeTransit([...gbLayers, ...detailLayers].filter((l) => !/(^|_)background$/.test(l.id)), dark)
+    layers: themed(localLayers, dark)
   };
 }
 
 /** Online: full global Protomaps (all cities, all labels, max zoom) via the API. */
 export function buildOnlineStyle(dark = false) {
-  const flavor = buildFlavor(dark);
   return {
     version: 8,
     glyphs: assetUrl('/basemap/fonts/{fontstack}/{range}.pbf'),
@@ -398,6 +427,6 @@ export function buildOnlineStyle(dark = false) {
       },
       tube: TUBE_SOURCE
     },
-    layers: composeTransit(layers('world', flavor, { lang: 'en' }), dark)
+    layers: themed(onlineLayers, dark)
   };
 }
