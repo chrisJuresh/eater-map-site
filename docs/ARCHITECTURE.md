@@ -478,7 +478,7 @@ the build where it can. Measure on a slowed-down processor before changing any o
 - **The map opens on the home view** (`bounds`), not on another view first, whose tiles
   would be wasted.
 - **Background work waits for the map** (`whenMapSettled`): registering the worker, and the
-  offline pack.
+  offline pack (`requestOfflinePack`), which one visit is enough to download.
 - **Hashed files are kept for good** (`vercel.json`), the generated data included. Street
   tiles are kept in `eater-tiles`: drawn at once, and refreshed behind if over a day old.
 - MapLibre does not check our style in production (`validateStyle`); `style.test.js` does.
