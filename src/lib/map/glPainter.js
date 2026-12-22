@@ -166,8 +166,8 @@ export class GlPainter {
   /**
    * Draw a group off screen, for `drawGroup` to lay on the map. Prerender only.
    * @param {number} index
-   * @param {{sprite: {canvas: HTMLCanvasElement, size: number}, x: number, y: number, alpha: number}[]} items
-   *   bottom to top, `x` and `y` the middle of each
+   * @param {{sprite: {canvas: HTMLCanvasElement, size: number, height?: number}, x: number, y: number, alpha: number}[]} items
+   *   bottom to top, `x` and `y` the middle of each. A sprite with no `height` is square
    * @param {typeof items} [above] what will be laid over this group. It is cut out of
    *   it, so that nothing here shows through a see-through dot on top
    */
@@ -207,10 +207,10 @@ export class GlPainter {
     const { seats, size: atlasSize, texture } = this.atlas;
     this.start(items.length);
     for (const { sprite, x, y, alpha } of items) {
-      const { canvas, size } = sprite;
+      const { canvas, size, height = size } = sprite;
       const seat = seats.get(canvas);
       if (!seat) continue;
-      this.quad(x - size / 2, y - size / 2, size, size, alpha, [
+      this.quad(x - size / 2, y - height / 2, size, height, alpha, [
         seat.x / atlasSize,
         seat.y / atlasSize,
         (seat.x + canvas.width) / atlasSize,
@@ -227,6 +227,24 @@ export class GlPainter {
     // Upside down: GL fills a texture from the bottom, and a canvas from the top.
     this.quad(0, 0, this.width, this.height, opacity, [0, 1, 1, 0]);
     this.finish(group.texture);
+  }
+
+  /** One flat colour over everything drawn so far. */
+  drawVeil(color, opacity) {
+    const { gl, scratch } = this;
+    this.veil ??= { texture: this.texture(gl.NEAREST) };
+    if (this.veil.color !== color) {
+      this.veil.color = color;
+      scratch.width = scratch.height = 1;
+      const ctx = scratch.getContext('2d');
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      gl.bindTexture(gl.TEXTURE_2D, this.veil.texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scratch);
+    }
+    this.start(1);
+    this.quad(0, 0, this.width, this.height, opacity, [0, 0, 1, 1]);
+    this.finish(this.veil.texture);
   }
 
   // ---- Patches ------------------------------------------------------------------

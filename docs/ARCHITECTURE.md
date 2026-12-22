@@ -62,6 +62,8 @@ src/
                           markers.js: sprites, flat-opacity groups, patches
       fan.js              Pure geometry: which overlapping dots open into a fan
                           at a zoom, and where each one goes
+      names.js            Pure geometry: which of the Eater 38 have room for their
+                          name, and on which side
       hoverIntent.js      When the cursor gets to open the stations pane: at rest on
                           rail, not in passing (no map in it, tested)
       MapView.svelte      Map lifecycle, events, geolocation, camera API
@@ -104,7 +106,11 @@ src/
   so its button is only a star until it is on. It is
   told apart by having a price, which no other guide gives. While it is on the dots
   follow `LIST_RADIUS_STOPS`, big enough to find from across the city. Only the 38 change size
-  (`radiusOf`), or switching back would flash thousands of big dots.
+  (`radiusOf`), or switching back would flash thousands of big dots. They are also all
+  one colour (`LIST_COLORS`), with only their dollar signs to tell the prices apart; the rest of the map fades back under a veil
+  drawn in the dots' own layer, so the map's style is not touched; and each is named
+  where its name covers no dot and no other name (`names.js`). A name is pressed like its
+  dot. All of it eases in and out with `grown`.
 - **Nothing snaps**: anything about a dot that differs from rest (pushed aside by a
   fan, grown by selection) lives in `MarkerRenderer.motion` and
   springs to its target. Change the target and let it travel; do not write a
@@ -210,7 +216,10 @@ src/
   together leave under `STATION_DOCK_MIN_BAND` of map. A tapped point on the rail
   network gets a mark on the map, since the strip no longer points at it. The pane
   described next is the desktop layout; there it opens beside the whole fan
-  (`gapX`), not beside the dot. What is listed is the same in both.
+  (`gapX`), not beside the dot. What is listed is the same in both. That the strip
+  scrolls is shown three ways: the row fades out at an edge with more beyond it, an
+  arrow on the right moves along it, and there is a dot to each station (`strip.js`
+  says which is lit and how far a tap goes). All three go when everything fits.
 - **Stations popup**: the popup answers "what can I get from here?" — every
   station within `WALK_MINUTES_MAX` on foot of a ROOT place, nearest first, each
   with its walk time and the lines that serve it. The root is the selected
