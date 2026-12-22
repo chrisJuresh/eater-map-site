@@ -77,7 +77,8 @@ export const POPUP_FADE_MS = 130;
 export const WALK_MINUTES_MAX = 20;
 /** Unhurried pace, ~4.8 km/h. */
 export const WALK_METRES_PER_MINUTE = 80;
-/** Streets are not crow-flies. Straight-line distance × this ≈ the walk. */
+/** Streets are not crow-flies. Straight-line distance × this ≈ the walk:
+ *  checked against TfL's walking routes (docs/ARCHITECTURE.md). */
 export const WALK_ROUTE_FACTOR = 1.3;
 /** Central London has ~14 stations inside the radius — list the nearest few. */
 export const STATION_LIST_MAX = 6;
@@ -113,26 +114,37 @@ export const BOTTOM_CONTROLS = 60;
 export const LAST_ENTRY_MINUTES = 30;
 /** Arriving this long before it opens is near enough to count as open. */
 export const EARLY_ENTRY_MINUTES = 15;
-/** By bus from the distance alone (journey.js): walking to one and waiting, then
- *  minutes per straight-line km. */
-export const BUS_BASE_MINUTES = 12;
-export const BUS_MINUTES_PER_KM = 5.5;
+/** By bus, on top of the ride and the wait (journey.js), and the longest wait counted. */
+export const BUS_BOARD_MINUTES = 1;
+export const BUS_WAIT_MAX_MINUTES = 18;
 /** By rail, on top of the ride and the wait: street to platform, platform to
  *  platform, and platform to street. No wait is longer than the last of these,
  *  because for a train that rare you would look it up first. */
-export const RAIL_BOARD_MINUTES = 2;
-export const RAIL_CHANGE_MINUTES = 6;
-export const RAIL_EXIT_MINUTES = 4;
-export const RAIL_WAIT_MAX_MINUTES = 18;
-/** Real streets against the straight line, over a whole journey: more than
- *  WALK_ROUTE_FACTOR, which is for a short walk to a station. */
-export const JOURNEY_ROUTE_FACTOR = 1.5;
+export const RAIL_BOARD_MINUTES = 3;
+export const RAIL_CHANGE_MINUTES = 4;
+export const RAIL_EXIT_MINUTES = 6;
+export const RAIL_WAIT_MAX_MINUTES = 6;
 /** Outside London, where there is no rail graph: getting going, then minutes per
  *  straight-line km by whatever public transport there is. */
 export const ROUGH_BASE_MINUTES = 10;
 export const ROUGH_MINUTES_PER_KM = 3.5;
 /** Further away than this and you are planning, not setting off: use the time now. */
 export const TRAVEL_IGNORE_MINUTES = 120;
+
+// ---- Within a travel time --------------------------------------------------------
+/** Minutes: where the slider starts and ends, its step, and what it opens on. */
+export const WITHIN_MIN = 10;
+export const WITHIN_MAX = 90;
+export const WITHIN_STEP = 5;
+export const WITHIN_START = 30;
+/** Further than that, a dot keeps its colour but is only a speck, on the lowest layer:
+ *  smaller than a closed one, which is grey, so the two are not taken for each other. */
+export const FAR_SCALE = 0.5;
+export const FAR_MIN_RADIUS = 2;
+/** How quickly the edge moves to a new time (per second), and how many minutes wide the
+ *  band of half-sized dots along it is while it does. */
+export const WITHIN_SWEEP_RATE = 7;
+export const WITHIN_SWEEP_BAND = 12;
 
 // ---- Canvas markers ----------------------------------------------------------
 export const MARKER_PADDING = 48;

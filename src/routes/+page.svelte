@@ -6,7 +6,8 @@
   import { whenMapSettled } from '$lib/settled.js';
   import { geocodePlace, isArea } from '$lib/geocode.js';
   import { buildAppUrl, parseUrlState, serializeView } from '$lib/urlState.js';
-  import { loadNetwork } from '$lib/journey.js';
+  import { startFinder } from '$lib/journeyFinder.js';
+  import { loadService, sameService, SERVICE_EVERY_MS } from '$lib/service.js';
   import { AppState } from '$lib/state.svelte.js';
   import { watchTheme } from '$lib/theme.js';
   import TopBar from '$lib/ui/TopBar.svelte';
@@ -14,6 +15,7 @@
   import ZoomControls from '$lib/ui/ZoomControls.svelte';
   import OpenFilter from '$lib/ui/OpenFilter.svelte';
   import ListToggle from '$lib/ui/ListToggle.svelte';
+  import TravelFilter from '$lib/ui/TravelFilter.svelte';
   import Notice from '$lib/ui/Notice.svelte';
   import MapCredit from '$lib/ui/MapCredit.svelte';
   import LinesPopup from '$lib/ui/LinesPopup.svelte';
@@ -146,6 +148,44 @@
     };
   });
 
+  const located = $derived(Boolean(app.origin));
+  // How long it takes to get to everywhere: worked out once we know where from, and not
+  // before the dots are up, which it would delay.
+  let findJourneys = $state.raw(null);
+  $effect(() => {
+    if (located && !app.loading) untrack(() => (findJourneys ??= startFinder()));
+  });
+  $effect(() => {
+    const question = app.journeyQuestion;
+    if (!question) return;
+    findJourneys?.then((ask) => {
+      if (ask) ask(question, (found) => (app.found = found));
+      else app.onlyGuesses = true;
+    });
+  });
+
+  // Which lines are running, once there is a journey to make: asked again every five
+  // minutes while someone is looking.
+  $effect(() => {
+    if (!located || !app.online) return;
+    let askedAt = -Infinity;
+    const ask = async () => {
+      if (document.hidden || performance.now() - askedAt < SERVICE_EVERY_MS - 1000) return;
+      askedAt = performance.now();
+      const service = await loadService();
+      // The same news as last time should not have every journey worked out again.
+      if (sameService(service, untrack(() => app.service))) return;
+      app.service = service;
+    };
+    ask();
+    const timer = setInterval(ask, SERVICE_EVERY_MS);
+    document.addEventListener('visibilitychange', ask);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', ask);
+    };
+  });
+
   let loaded = Promise.resolve(); // settles when the restaurants are in, or have failed
 
   async function load() {
@@ -159,8 +199,6 @@
       await map;
       mapView?.applyFallbackHomeView();
       app.loading = false;
-      // Not before: these would hold the dots up.
-      loadNetwork().then((network) => (app.network = network));
       await fillIn();
       if (pendingRestaurantId) {
         const restaurant = app.byId.get(pendingRestaurantId);
@@ -396,6 +434,7 @@
     <ZoomControls {app} onZoom={(d) => mapView?.zoomBy(d)} onLocate={() => mapView?.locate({ restart: true })} />
     <div class="filters">
       <OpenFilter {app} />
+      <TravelFilter {app} onLocate={() => mapView?.locate({ restart: true })} />
       <ListToggle {app} onMap={(r) => mapView?.isOnMap(r) ?? true} onShowAll={showAllOnMap} />
     </div>
     <LinesPopup {app} />
