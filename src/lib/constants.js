@@ -112,10 +112,24 @@ export const BOTTOM_CONTROLS = 60;
 export const LAST_ENTRY_MINUTES = 30;
 /** Arriving this long before it opens is near enough to count as open. */
 export const EARLY_ENTRY_MINUTES = 15;
-/** Public transport, door to door, from the distance alone: getting to a platform
- *  and waiting, then ~17 km/h. 5 km comes to 28 minutes and 10 km to 45. */
-export const TRANSIT_BASE_MINUTES = 10;
-export const TRANSIT_MINUTES_PER_KM = 3.5;
+/** By bus from the distance alone (journey.js): walking to one and waiting, then
+ *  minutes per straight-line km. */
+export const BUS_BASE_MINUTES = 12;
+export const BUS_MINUTES_PER_KM = 5.5;
+/** By rail, on top of the ride and the wait: street to platform, platform to
+ *  platform, and platform to street. No wait is longer than the last of these,
+ *  because for a train that rare you would look it up first. */
+export const RAIL_BOARD_MINUTES = 2;
+export const RAIL_CHANGE_MINUTES = 6;
+export const RAIL_EXIT_MINUTES = 4;
+export const RAIL_WAIT_MAX_MINUTES = 18;
+/** Real streets against the straight line, over a whole journey: more than
+ *  WALK_ROUTE_FACTOR, which is for a short walk to a station. */
+export const JOURNEY_ROUTE_FACTOR = 1.5;
+/** Outside London, where there is no rail graph: getting going, then minutes per
+ *  straight-line km by whatever public transport there is. */
+export const ROUGH_BASE_MINUTES = 10;
+export const ROUGH_MINUTES_PER_KM = 3.5;
 /** Further away than this and you are planning, not setting off: use the time now. */
 export const TRAVEL_IGNORE_MINUTES = 120;
 

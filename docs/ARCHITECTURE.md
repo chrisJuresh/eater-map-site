@@ -31,8 +31,10 @@ src/
     state.svelte.js       AppState (runes class): data, filters, selection,
                           offline/install state, popups, in-view list
     data.js               load/annotate/filter restaurants (pure, tested)
-    opening.js            Will it be open when you get there? Hours, travel time,
-                          closures and the words for them (pure, tested)
+    opening.js            Will it be open when you get there? Hours, closures and
+                          the words for them (pure, tested)
+    journey.js            How long it takes to get there: a search of London's rail
+                          graph, on the device, for every restaurant at once (tested)
     theme.js              Reads that choice for the canvas and the map; lightens
                           rail colours for a dark ground
     links.js              Google Maps / Citymapper (Android intent) / share URLs
@@ -114,7 +116,7 @@ src/
   layer. A new style arrives without it, hence `attach()` on every `style.load`.
 - **Closed restaurants**: the question is "will it be open when I get there, with
   time to eat?", answered by `openingStatus` for the arrival time (now plus the
-  quicker of walking and public transport, by distance alone so it works offline).
+  journey, below).
   A dot is louder the surer you are to eat there (`lookOf` and `LOOKS` in
   `markers.js`): open is solid; hours unknown, or `mayHaveClosed`, is fainter with a
   grey `?`; closing before you could eat is as faint, with a grey clock (it may be open
@@ -125,6 +127,18 @@ src/
   and cut out beneath it (`prepareGroup`'s `above`), or a cross would show through a
   see-through open dot and seem to be about it. All stay tappable (an open dot wins a
   tie) because the data can be wrong. Counts leave out the closed ones, not the unknown.
+- **Journey times** (`journey.js`): the quickest of walking, a bus, and rail with
+  either of those at each end. Never driving. One search of `/journeys.json` from
+  where you are gives every station, then every restaurant is the best station near
+  it; it is worked out again when you move 100 m or the hour changes, not at every
+  tick. It runs on the device so it works offline, covers all the restaurants at
+  once, and sends your position to nobody. `data-pipeline/scripts/build-journeys.mjs`
+  makes the file from TfL's open data. It knows how often trains run by the hour and
+  the kind of day, but not today's delays. Checked against TfL's journey planner on
+  159 trips across London at four times of the week: the `BUS_`, `RAIL_` and
+  `JOURNEY_` constants were fitted to half, and on the other half it is typically
+  4 minutes out (86% within 10) and 2 minutes cautious on average. The guess from
+  distance alone it replaced was typically 10 out, and 9 too quick on average. Outside London it is a guess from the distance.
 - **Status data**: `data/place-status.json`, from the private data repo, holds
   closures, renames and hours by Eater entry id; `scripts/dedupe.mjs` joins it on
   through `scripts/place-status.mjs`. Listed under every id of a merged restaurant, it survives a
@@ -134,7 +148,7 @@ src/
   touching its caps or its field mask.
 - **What Google Maps says** (rating, kind of food, price, one line of description)
   comes back with the same calls and sits under `google` in the same record, so it
-  fills in as places are checked. The panel credits it to Google Maps. `priceTier` in
+  fills in as places are checked. The description is credited to Google Maps. `priceTier` in
   `data.js` is Eater's price or else Google's, and is what the list, the panel
   and search use; the dots, the Eater 38 switch and the list's order use `priceRange`,
   which must stay Eater's own, because having one is what marks the 38.
