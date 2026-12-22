@@ -69,14 +69,23 @@ describe('tapping', () => {
     expect(renderer.hitTest({ x: 202, y: 200 }, true).id).toBe('z-open');
   });
 
-  it('draws closed restaurants on their own layer, priced or not, unless raised', () => {
-    const [shut, priced, plain] = [at('a', 0, 0, { priceRange: '$$' }), at('b', 90, 0, { priceRange: '$' }), at('c', 180)];
+  it('draws closed restaurants on their own layer, unless raised', () => {
+    const [shut, plain] = [at('a'), at('c', 180)];
     const statuses = new Map([[shut, { state: 'paused', faded: true }]]);
-    const { renderer, select, placed } = setup([shut, priced, plain], { statuses });
+    const { renderer, select, placed } = setup([shut, plain], { statuses });
     const layer = (id) => renderer.layerOf(placed()[id]);
-    expect(['a', 'b', 'c'].map(layer)).toEqual(['closed', 'priced', 'regular']);
+    expect(['a', 'c'].map(layer)).toEqual(['closed', 'regular']);
     select(shut);
     expect(layer('a')).toBe('raised');
+  });
+
+  it('draws and presses the Eater 38 over every other restaurant, even when closed', () => {
+    const [open, shut, plain] = [at('z', 90, 0, { priceRange: '$' }), at('y', 0, 0, { priceRange: '$$' }), at('a', 2)];
+    const statuses = new Map([[shut, { state: 'shut', faded: true }]]);
+    const { renderer, placed } = setup([open, shut, plain], { statuses });
+    expect(['z', 'y', 'a'].map((id) => renderer.layerOf(placed()[id]))).toEqual(['listed', 'listed', 'regular']);
+    expect(renderer.listedOpacity(shut)).toBeLessThan(renderer.listedOpacity(open));
+    expect(renderer.hitTest({ x: 202, y: 200 }, true)).toBe(shut);
   });
 
   it('does not draw a restaurant as open when nobody knows that it is', () => {

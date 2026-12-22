@@ -166,9 +166,10 @@ export const LIST_RADIUS_STOPS = [
 ];
 /** How far the map fades back behind them. */
 export const LIST_VEIL_OPACITY = 0.55;
-/** Opacity of their layers then, for closed, hours unknown and open: over a faded map
+/** Opacity of those that are closed, or whose hours are unknown, then: over a faded map
  *  they can be plainer than usual and still be the quieter ones. */
-export const LIST_LAYER_OPACITY = [0.5, 0.75, 1];
+export const LIST_CLOSED_OPACITY = 0.5;
+export const LIST_CHECK_OPACITY = 0.75;
 export const SELECTED_MARKER_RADIUS = 14;
 /** How far the selected dot's rings reach beyond its radius: its white one, then a
  *  dark one that no other dot has. */
