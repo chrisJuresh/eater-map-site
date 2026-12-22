@@ -160,9 +160,8 @@ src/
   which must stay Eater's own, because having one is what marks the 38.
 - **Rail overlay**: every line that serves London, in its own colour, followed to where
   it ends (Penzance, Edinburgh). National Rail is by brand, not company: Thameslink,
-  Southern, Great Northern and the Gatwick Express are four lines, one operator. Their
-  colours are taken slightly toward grey and white, and TfL's lines are drawn above
-  them, but **both are the same width**: the user relies on National Rail. Tracks no
+  Southern, Great Northern and the Gatwick Express are four lines, one operator. TfL's
+  lines are drawn above them, but **both are the same width**, in full colour: the user relies on National Rail. Tracks no
   coloured line uses come from the basemap, in faint grey from z11, tunnels left out. Stations
   fade in from z10, as white squares because a circle here is somewhere to eat; basemap
   place labels render ABOVE the lines. Lines are nearly solid zoomed out, where one is a
@@ -173,7 +172,9 @@ src/
   `data-pipeline/scripts/rail-corridors.mjs` does it: tracks are merged into a graph
   of corridors, each knowing its lines; which side a line keeps to is settled for the
   whole stretch it shares, by where it leaves; and a corridor shifts sideways by half-bands so that a line
-  carries on straight when another joins. Lines that only cross are not merged (`least`).
+  carries on straight when another joins. Where a line's band still
+  moves over between two corridors, its path is eased across like a lane change (`band` in
+  `LEVELS`), and ends of one line that were snapped apart are made one node again. Lines that only cross are not merged (`least`).
   What counts as together depends on how many metres a pixel is, so the network is baked at
   four levels of detail (`LEVELS` in `rail-network.mjs`), and each map tile is cut from the one for
   its zoom (`levelAt` in `scripts/site-data.mjs`). Each feature carries `n`, the lines in its

@@ -12,13 +12,14 @@
 //
 // Needs internet once, and takes a few minutes: the routes alone are 80 MB, and merging
 // their tracks keeps every core busy. Then run build-stations.mjs, which reads the result.
+// What it downloads is kept: delete data-pipeline/.cache/osm for a fresh map.
 // Usage: node data-pipeline/scripts/build-tube.mjs
 
 import { writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BBOX, CABLE_CAR, overpass, ROUTES_QUERY } from './rail-lines.mjs';
-import { buildNetwork, gatherLines, stationsAlong, toMetres } from './rail-network.mjs';
+import { buildNetwork, gatherLines, stationsAlong, stopsOf, toMetres } from './rail-network.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = join(ROOT, 'static', 'tube-lines.geojson');
@@ -44,7 +45,7 @@ async function main() {
   const lines = gatherLines(routes.elements);
   lines.push({ ...CABLE_CAR, tracks: cable.elements.map((way) => way.geometry.map((p) => toMetres([p.lon, p.lat]))) });
   const network = await buildNetwork(lines);
-  const stations = stationsAlong(network, stops.elements);
+  const stations = stationsAlong(network, stops.elements, stopsOf(routes.elements));
 
   const text = JSON.stringify({ type: 'FeatureCollection', features: [...network, ...stations] });
   writeFileSync(OUT, text);

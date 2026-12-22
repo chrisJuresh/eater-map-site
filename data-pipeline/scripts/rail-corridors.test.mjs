@@ -57,6 +57,46 @@ describe('corridors', () => {
   });
 });
 
+describe('meeting again', () => {
+  it('leaves no gap where one path of a line ends on another', () => {
+    // A branch off at right angles, and a neighbour whose track pulls the main line over.
+    const items = [
+      { line: 0, path: along(0) },
+      { line: 1, path: along(18) },
+      { line: 0, path: [[1500, 0], [1500, 200], [1500, 1200]] }
+    ];
+    items[0].path = [...items[0].path, [1500, 0]].sort((a, b) => a[0] - b[0]);
+    const own = toChains(corridors(items, 28)).filter((chain) => chain.lines.includes(0));
+    const ends = new Map();
+    for (const { from, to } of own) for (const end of [from, to]) ends.set(end, (ends.get(end) ?? 0) + 1);
+    // Three loose ends: both of the main line's and the far one of the branch.
+    expect([...ends.values()].filter((count) => count === 1)).toHaveLength(3);
+  });
+});
+
+describe('lane changes', () => {
+  it('ease a line from one band to another instead of stepping', () => {
+    // 0 runs with 1, then with 2 and 3 on the other side of it: its band has to move.
+    const items = [
+      { line: 0, path: along(0) },
+      { line: 1, path: along(10, 0, 1500) },
+      { line: 2, path: along(-10, 1500, 3000) },
+      { line: 3, path: along(-20, 1500, 3000) }
+    ];
+    const chains = alignChains(orderLines(toChains(corridors(items, 28))));
+    // Where the middle of the stroke is drawn, at the zoom a band is 12 m.
+    const drawn = (band) => {
+      const points = toStrokes(chains, { band }).strokes
+        .filter((s) => s.line === 0)
+        .flatMap(({ oi, path }) => path.map(([x, y]) => [x, y - oi * 12 * Math.sign(path[path.length - 1][0] - path[0][0])]))
+        .sort((a, b) => a[0] - b[0]);
+      return Math.max(...points.slice(1).map((p, i) => (p[0] - points[i][0] < 1 ? Math.abs(p[1] - points[i][1]) : 0)));
+    };
+    expect(drawn(12)).toBeLessThan(3);
+    expect(drawn(12)).toBeLessThanOrEqual(drawn(0));
+  });
+});
+
 describe('orderLines', () => {
   it('puts a line on the side it leaves by', () => {
     const items = [

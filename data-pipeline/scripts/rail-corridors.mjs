@@ -188,6 +188,29 @@ class Graph {
       if (lines && !lines.size) this.links[from].delete(to);
     }
   }
+  /** Make b part of a. */
+  absorb(a, b) {
+    for (const [other, lines] of [...this.links[b]]) {
+      for (const line of [...lines]) {
+        this.unlink(b, other, line);
+        if (other !== a) this.link(a, other, line);
+      }
+    }
+    this.grid.get(this.at(this.nodes[b].p)).delete(b);
+    this.move(a, this.nodes[b].p, this.nodes[b].h);
+  }
+  /** Whether `line` already goes from a to b within `limit`. */
+  joined(a, b, line, limit) {
+    const best = new Map([[a, 0]]);
+    for (const [node, length] of best) {
+      if (node === b) return true;
+      for (const [other, lines] of this.links[node]) {
+        const total = length + dist(this.nodes[node].p, this.nodes[other].p);
+        if (lines.has(line) && total <= limit && !best.has(other)) best.set(other, total);
+      }
+    }
+    return false;
+  }
   /** A way already in the graph from a to b that is hardly longer than going direct. */
   route(a, b, limit) {
     let frontier = [[a, 0, [a]]];
@@ -232,6 +255,7 @@ export function mergePaths(items, reach, { step = Math.max(6, reach / 3), turn =
   const graph = new Graph(reach);
   const sameWay = Math.cos((2 * turn * Math.PI) / 180);
   const order = items.map((item) => [pathLength(item.path), item]).sort((a, b) => b[0] - a[0]);
+  const trails = [];
   for (const [length, { line, path }] of order) {
     if (length < 1) continue;
     const points = resample(path, step);
@@ -240,6 +264,8 @@ export function mergePaths(items, reach, { step = Math.max(6, reach / 3), turn =
     const recent = [];
     const hold = Math.ceil((1.6 * reach) / step);
     let previous = -1;
+    const trail = [];
+    trails.push({ line, path, trail });
     const headings = points.map((_, i) => {
       const [a, b] = [points[Math.max(0, i - 1)], points[Math.min(points.length - 1, i + 1)]];
       const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
@@ -273,10 +299,44 @@ export function mergePaths(items, reach, { step = Math.max(6, reach / 3), turn =
         for (const id of via) if (!recent.includes(id)) recent.push(id);
       } else if (previous < 0) recent.push(best);
       while (recent.length > hold) recent.shift();
+      trail.push(best);
       previous = best;
     }
   }
+  meetAgain(graph, trails, step);
   return graph;
+}
+
+// Where one path of a line ends on another, each may have been snapped to a different node,
+// leaving a gap. Make those one node.
+function meetAgain(graph, trails, step) {
+  const key = (line, p) => `${line}|${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+  const at = new Map();
+  for (const one of trails) for (const p of [one.path[0], one.path[one.path.length - 1]]) at.set(key(one.line, p), []);
+  for (const one of trails) for (const p of one.path) at.get(key(one.line, p))?.push(one);
+  const into = new Map();
+  const now = (id) => {
+    while (into.has(id)) id = into.get(id);
+    return id;
+  };
+  for (const one of trails) {
+    for (const [p, end] of [[one.path[0], one.trail[0]], [one.path[one.path.length - 1], one.trail[one.trail.length - 1]]]) {
+      for (const other of at.get(key(one.line, p))) {
+        if (other === one) continue;
+        const from = now(end);
+        let to = -1;
+        let off = Infinity;
+        for (const id of other.trail) {
+          const away = dist(graph.nodes[now(id)].p, p);
+          if (away < off) [to, off] = [now(id), away];
+        }
+        const apart = dist(graph.nodes[from].p, graph.nodes[to].p);
+        if (from === to || graph.joined(from, to, one.line, 1.5 * apart + 2 * step)) continue;
+        graph.absorb(to, from);
+        into.set(from, to);
+      }
+    }
+  }
 }
 
 /** Pull each point of a run toward its neighbours, ends held. */
@@ -293,22 +353,32 @@ function smooth(path, rounds) {
  * cross at a slant shared a few nodes, each was pulled sideways onto the other: this
  * spreads that over a length no one can see. Nothing moves further than `limit`.
  */
-export function relax(graph, limit, rounds = 20) {
+export function relax(graph, limit, rounds = 40) {
   const { nodes, links } = graph;
+  // For each node, the neighbours it lies between, and for how many lines. A line with one
+  // way in and one out lies between those, however sharp the turn: that is what wants
+  // easing. Where a line forks, only what carries straight on counts.
   const pairs = nodes.map((node, id) => {
     const near = [...links[id]];
-    const found = [];
-    for (let i = 0; i < near.length; i++) {
-      for (let j = i + 1; j < near.length; j++) {
-        const [[a, onA], [b, onB]] = [near[i], near[j]];
-        const [u, v] = [nodes[a].p, nodes[b].p].map((p) => [p[0] - node.p[0], p[1] - node.p[1]]);
-        if (u[0] * v[0] + u[1] * v[1] > -0.5 * Math.hypot(...u) * Math.hypot(...v)) continue;
-        let shared = 0;
-        for (const line of onA) if (onB.has(line)) shared += 1;
-        if (shared) found.push([a, b, shared]);
-      }
+    const ways = new Map();
+    near.forEach(([, lines], i) => {
+      for (const line of lines) ways.set(line, [...(ways.get(line) ?? []), i]);
+    });
+    const found = new Map();
+    for (const on of ways.values()) {
+      on.forEach((i, at) => {
+        for (const j of on.slice(at + 1)) {
+          if (on.length > 2) {
+            const [u, v] = [i, j].map((k) => nodes[near[k][0]].p).map((p) => [p[0] - node.p[0], p[1] - node.p[1]]);
+            if (u[0] * v[0] + u[1] * v[1] > -0.5 * Math.hypot(...u) * Math.hypot(...v)) continue;
+          }
+          const key = i * 64 + j;
+          if (!found.has(key)) found.set(key, [near[i][0], near[j][0], 0]);
+          found.get(key)[2] += 1;
+        }
+      });
     }
-    return found;
+    return [...found.values()];
   });
   const home = nodes.map((node) => node.p);
   let now = home;
@@ -711,24 +781,79 @@ function joinPieces(pieces) {
   return out;
 }
 
+// Slide the start of a path over by `by`, easing back to where it was within `ramp`.
+function ease(path, by, ramp) {
+  let walked = 0;
+  return path.map((p, i) => {
+    if (i) walked += dist(path[i - 1], p);
+    if (walked >= ramp) return p;
+    const t = 1 - walked / ramp;
+    const share = t * t * (3 - 2 * t);
+    return [p[0] + by[0] * share, p[1] + by[1] * share];
+  });
+}
+
 /**
- * What to draw: for each line its strokes, and one casing per corridor.
+ * Where a line's band sits differently in two corridors that meet, it would step sideways
+ * at the join. Bend both ends to meet between, as a lane change. Bands are in pixels and
+ * paths in metres, so this is exact at the one zoom where a band is `band` metres wide,
+ * and only makes the step smaller at the others. Returns chain -> line -> path.
+ */
+function laneChanges(chains, band, look) {
+  const paths = chains.map((chain) => new Map(chain.order.map((line) => [line, chain.path])));
+  if (!band) return paths;
+  for (const all of endsByNode(chains, look).values()) {
+    for (const line of new Set(all.flatMap((end) => chains[end.index].order))) {
+      const own = all.filter((end) => chains[end.index].order.includes(line));
+      if (own.length < 2) continue;
+      const spots = own.map(({ index, atStart, angle }) => {
+        const { order, shift } = chains[index];
+        const right = (order.indexOf(line) - (order.length - 1) / 2 + shift) * (atStart ? 1 : -1) * band;
+        return [Math.sin(angle) * right, -Math.cos(angle) * right];
+      });
+      // The two ends that carry straight on decide where; a branch comes to them.
+      let through = [0, 1];
+      let straightest = Infinity;
+      own.forEach((a, i) => {
+        own.slice(i + 1).forEach((b, j) => {
+          const turn = Math.cos(a.angle - b.angle);
+          if (turn < straightest) [through, straightest] = [[i, i + 1 + j], turn];
+        });
+      });
+      const meet = lerp(spots[through[0]], spots[through[1]], 0.5);
+      own.forEach(({ index, atStart }, i) => {
+        const by = [meet[0] - spots[i][0], meet[1] - spots[i][1]];
+        const far = Math.hypot(...by);
+        const path = paths[index].get(line);
+        const ramp = Math.min(12 * far, pathLength(path));
+        if (far < band / 10 || !ramp) return;
+        paths[index].set(line, atStart ? ease(path, by, ramp) : ease([...path].reverse(), by, ramp).reverse());
+      });
+    }
+  }
+  return paths;
+}
+
+/**
+ * What to draw: for each line its strokes, and one casing per corridor. `band`: roughly
+ * how many metres a band is on screen.
  *   strokes [{ line, lines, n, oi, path }]   n lines share the corridor, this one's centre is
  *                                     `oi` bands right of the corridor's
  *   casings [{ lines, n, oi, path }]
  */
-export function toStrokes(chains) {
+export function toStrokes(chains, { band = 0, look = 100 } = {}) {
+  const paths = laneChanges(chains, band, look);
   const strokes = new Map();
   const casings = new Map();
   const add = (map, key, make, piece) => {
     if (!map.has(key)) map.set(key, { ...make, pieces: [] });
     map.get(key).pieces.push(piece);
   };
-  for (const chain of chains) {
+  for (const [index, chain] of chains.entries()) {
     const n = chain.order.length;
     const { from, to, path } = chain;
     chain.order.forEach((line, slot) => {
-      add(strokes, `${line}|${setKey(chain.lines)}`, { line, lines: chain.lines, n }, { from, to, path, oi: slot - (n - 1) / 2 + chain.shift });
+      add(strokes, `${line}|${setKey(chain.lines)}`, { line, lines: chain.lines, n }, { from, to, path: paths[index].get(line), oi: slot - (n - 1) / 2 + chain.shift });
     });
     add(casings, `${n}|${setKey(chain.lines)}`, { lines: chain.lines, n }, { from, to, path, oi: chain.shift });
   }

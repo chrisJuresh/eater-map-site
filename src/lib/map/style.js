@@ -34,7 +34,7 @@ const TUBE_SOURCE = { type: 'vector', tiles: ['rail://{z}/{x}/{y}'], maxzoom: RA
 const RAIL_ZOOMS = [6, 8, 10, 13, 16];
 const RAIL_WIDTHS = [1, 1.4, 2.1, 3.2, 5];
 const RAIL_CASING = [0.35, 0.55, 0.8, 1.1, 1.5]; // on each side
-const MIN_BAND = [0.8, 1.05, 1.3, 1.9, 2.8];
+const MIN_BAND = [0.8, 1.05, 1.4, 2.4, 3.6];
 const LINES_HERE = ['coalesce', ['get', 'n'], 1];
 const BAND_INDEX = ['coalesce', ['get', 'oi'], 0];
 // The zoom interpolate must be the OUTERMOST expression (MapLibre forbids nesting
@@ -59,18 +59,12 @@ export const LINE_QUERY_LAYERS = ['rail-tfl', 'rail-nr', 'roads_rail'];
 /** Station dots — queried for the station that heads the lines popup. */
 export const STATION_LAYER = 'rail-stations';
 
-// National Rail operator colours, each taken a little toward grey and white so
-// the TfL network (its own colours, untouched) reads first. Anything not listed
-// (a line added to the data later) keeps its own colour.
+// National Rail's colours, by brand. Anything not listed (a line added to the data
+// later) keeps its own colour.
 const NR_COLORS = [
   '#EA1D22', '#B5509C', '#0072A8', '#189CD5', '#8CC63E', '#FF5AA4', '#24398C', '#0A493E', '#D70428', '#B7007C',
   '#00A1DE', '#00BF6F', '#D70E35', '#004354', '#6E2C6B', '#003DA5', '#2D2D6E', '#1D1D1B'
 ];
-function softenNr(hex) {
-  const rgb = toRgb(hex);
-  const grey = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
-  return toHex(rgb.map((v) => v + (grey - v) * 0.15).map((v) => v + (255 - v) * 0.12));
-}
 const OWN_COLOUR = ['coalesce', ['get', 'color'], '#666666'];
 // TfL's own colours, listed because each map has to shift a few of them: the black
 // Northern line would vanish on the dark one, and the Circle's yellow nearly does on
@@ -82,7 +76,7 @@ const TFL_COLORS = [
 ];
 const railColour = (dark) => {
   const shown = dark ? lineColorOnDark : lineColorOnLight;
-  return ['match', ['get', 'color'], ...NR_COLORS.flatMap((hex) => [hex, shown(softenNr(hex))]), ...TFL_COLORS.flatMap((hex) => [hex, shown(hex)]), OWN_COLOUR];
+  return ['match', ['get', 'color'], ...[...NR_COLORS, ...TFL_COLORS].flatMap((hex) => [hex, shown(hex)]), OWN_COLOUR];
 };
 
 const is = (key, wanted) => (wanted ? ['has', key] : ['!', ['has', key]]);

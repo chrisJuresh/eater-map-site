@@ -41,12 +41,12 @@ describe('a pack', () => {
     expect(read(a.data)).toEqual([1, 2, 3]);
     expect(read(b.data)).toEqual([4, 5]);
     expect(fetchFn).toHaveBeenCalledTimes(1);
-    expect(fetchFn).toHaveBeenCalledWith('/rail-10-1-2.bin');
+    expect(fetchFn).toHaveBeenCalledWith('/rail-8-0-0.bin');
   });
 
   it('is asked for again after a failure, and not at all where there is no rail', async () => {
     const fetchFn = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ ok: true, arrayBuffer: async () => pack.buffer });
-    const tile = railProtocol((name) => (name === 'rail-10-1-2' ? '/x.bin' : undefined), fetchFn);
+    const tile = railProtocol((name) => (name === 'rail-8-0-0' ? '/x.bin' : undefined), fetchFn);
     await expect(tile({ url: 'rail://10/1/2' })).rejects.toThrow('offline');
     expect(read((await tile({ url: 'rail://10/1/2' })).data)).toEqual([1, 2, 3]);
     expect(read((await tile({ url: 'rail://10/900/900' })).data)).toEqual([]);

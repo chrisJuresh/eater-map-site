@@ -70,11 +70,14 @@ export function railTiles({ features }) {
   // Down from the whole world, only where there is something: the lines are long and thin.
   const visit = (z, x, y) => {
     const tile = levels[levelAt(z)].getTile(z, x, y);
-    if (!tile?.features.length) return;
-    const bytes = fromGeojsonVt({ [RAIL_LAYER]: tile }, { version: 2, extent: EXTENT });
-    const name = packName(z, x, y);
-    if (!packs.has(name)) packs.set(name, new Map());
-    packs.get(name).set(`${z}/${x}/${y}`, bytes);
+    // Counted before the ones too small to show at this zoom are left out.
+    if (!tile?.numFeatures) return;
+    if (tile.features.length) {
+      const bytes = fromGeojsonVt({ [RAIL_LAYER]: tile }, { version: 2, extent: EXTENT });
+      const name = packName(z, x, y);
+      if (!packs.has(name)) packs.set(name, new Map());
+      packs.get(name).set(`${z}/${x}/${y}`, bytes);
+    }
     if (z === RAIL_MAX_ZOOM) return;
     for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) visit(z + 1, 2 * x + dx, 2 * y + dy);
   };

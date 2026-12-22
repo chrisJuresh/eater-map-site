@@ -4,6 +4,13 @@
 // works out which of them serve each station — both must agree, so the tables
 // live here rather than in either script.
 
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const CACHE = join(dirname(fileURLToPath(import.meta.url)), '..', '.cache', 'osm');
+
 // south,west,north,east — Greater London.
 export const S = 51.26,
   W = -0.55,
@@ -51,8 +58,8 @@ const TFL_LINE_NAME =
 
 // National Rail: who runs it. Matched against the brand first, because one company runs
 // Thameslink, Southern, Great Northern and the Gatwick Express, and they are four
-// different trains to anyone catching one. Then the operator, then whatever comes before
-// the colon in the route's name. The rest of a name is destinations, which collide with
+// different trains to anyone catching one. Then whatever comes before the colon in the
+// route's name, then the operator. The rest of a name is destinations, which collide with
 // tube lines, so it is never looked at.
 const OPERATOR_RULES = [
   ['gatwick express', 'Gatwick Express', '#EA1D22'],
@@ -97,8 +104,11 @@ const ENDPOINTS = [
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // These servers are shared and often full. A full one may answer 200 with a page of HTML,
-// or with a `remark` and half the data.
+// or with a `remark` and half the data. Answers are kept in data-pipeline/.cache/osm, as
+// both builders ask for the routes (80 MB); delete that folder for fresh ones.
 export async function overpass(query) {
+  const file = join(CACHE, `${createHash('sha1').update(query).digest('hex').slice(0, 12)}.json`);
+  if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
   let lastErr;
   for (let attempt = 0; attempt < 5; attempt++) {
     for (const url of ENDPOINTS) {
@@ -111,6 +121,8 @@ export async function overpass(query) {
         if (!res.ok) throw new Error(`${url} -> ${res.status}`);
         const answer = await res.json();
         if (answer.remark) throw new Error(`${url} -> ${answer.remark}`);
+        mkdirSync(CACHE, { recursive: true });
+        writeFileSync(file, JSON.stringify(answer));
         return answer;
       } catch (err) {
         console.warn('Overpass failed:', err.message);
@@ -144,7 +156,7 @@ export function resolveLine(tags, route) {
   if (isTfl) return find(LINE_RULES, lineName, true);
   // The one Great Western route with neither brand nor operator.
   if (lineName === 'paddington - greenford') return find(OPERATOR_RULES, 'great western', false);
-  for (const text of [tags.brand || '', op, after.length ? lineName : '']) {
+  for (const text of [tags.brand || '', after.length ? lineName : '', op]) {
     const line = find(OPERATOR_RULES, text.toLowerCase(), false);
     if (line) return line;
   }

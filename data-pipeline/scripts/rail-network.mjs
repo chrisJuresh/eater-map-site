@@ -13,15 +13,15 @@ import { resolveLine } from './rail-lines.mjs';
 
 /**
  * `track`: metres within which a line's own tracks are one line. `beside`: metres within
- * which two lines share a corridor. `simplify`: how far a drawn line may stray from it.
+ * which two lines share a corridor. `band`: how wide a line is there. `simplify`: how far a drawn line may stray from it.
  * scripts/site-data.mjs picks the level by zoom (levelAt); a pixel is 95 m at z9, 24 m at z11, 6 m
  * at z13 and 1.5 m at z15.
  */
 export const LEVELS = [
-  { track: 260, beside: 240, simplify: 45 },
-  { track: 110, beside: 80, simplify: 9 },
-  { track: 60, beside: 28, simplify: 3 },
-  { track: 60, beside: 12, simplify: 1.5 }
+  { track: 260, beside: 240, band: 85, simplify: 45 },
+  { track: 110, beside: 80, band: 36, simplify: 9 },
+  { track: 60, beside: 28, band: 12, simplify: 3 },
+  { track: 60, beside: 12, band: 3.5, simplify: 1.5 }
 ];
 /** Shorter than this and off the end of a line that carries on, it is a platform. */
 const PLATFORM = 500;
@@ -78,7 +78,7 @@ export function mergeTracks(tracks) {
 }
 
 function strokesAt(lines, level) {
-  const { beside, simplify: tolerance } = LEVELS[level];
+  const { beside, band, simplify: tolerance } = LEVELS[level];
   // `apart` is tighter than for one line's own tracks: another line's corridor a few
   // streets over is not this line's (the Central line at Bank, seen from far out).
   const chains = toChains(corridors(lines.flatMap(({ merged }, line) => merged[level].map((path) => ({ line, path }))), beside, { least: 7 * beside, apart: 1.2 }));
@@ -87,7 +87,7 @@ function strokesAt(lines, level) {
   const place = new Map(rank.map(([line], i) => [line, i]));
   const look = 3 * beside;
   alignChains(orderLines(chains, { look, rank: (line) => place.get(line) }), { look });
-  const { strokes, casings } = toStrokes(chains);
+  const { strokes, casings } = toStrokes(chains, { band, look });
   const slack = (p) => (inLondon(p) ? tolerance : 4 * tolerance);
   const shape = (pieces) => ({ type: 'MultiLineString', coordinates: pieces.map((path) => simplify(path, slack).map(toDegrees)) });
   const group = (items, properties) => {
@@ -138,10 +138,21 @@ export async function buildNetwork(lines) {
   return drawn.flatMap(({ casings, strokes }) => [...casings, ...strokes]);
 }
 
+/** Where the lines' trains stop, in metres. */
+export function stopsOf(relations) {
+  return relations
+    .filter((relation) => resolveLine(relation.tags ?? {}, relation.tags?.route))
+    .flatMap((relation) => relation.members ?? [])
+    .filter((member) => member.type === 'node' && /^stop/.test(member.role) && Number.isFinite(member.lat))
+    .map((member) => toMetres([member.lon, member.lat]));
+}
+
 /** Stations, as features, that one of the lines passes: heritage and miniature railways
- *  have theirs in the same data. `nodes` are OpenStreetMap's. */
-export function stationsAlong(network, nodes, reach = 250) {
+ *  have theirs in the same data. Beyond London a line passes many that only local trains
+ *  serve, so there one of `stops` has to be near too. `nodes` are OpenStreetMap's. */
+export function stationsAlong(network, nodes, stops, reach = 250) {
   const near = new Set();
+  const called = new Set();
   const cell = ([x, y]) => [Math.floor(x / reach), Math.floor(y / reach)];
   for (const { properties, geometry } of network) {
     if (!properties.line || properties.lod !== LEVELS.length - 1) continue;
@@ -152,18 +163,23 @@ export function stationsAlong(network, nodes, reach = 250) {
       }
     }
   }
+  for (const p of stops) {
+    const [cx, cy] = cell(p);
+    for (let x = cx - 1; x <= cx + 1; x++) for (let y = cy - 1; y <= cy + 1; y++) called.add(`${x},${y}`);
+  }
   // A tram stop is a point for each platform: one mark will do.
-  const stops = new Map();
+  const places = new Map();
   for (const { lon, lat, tags } of nodes) {
     const p = toMetres([lon, lat]);
-    if (!tags?.name || !near.has(cell(p).join())) continue;
-    if (!stops.has(tags.name)) stops.set(tags.name, []);
-    const same = stops.get(tags.name).find((stop) => Math.hypot(stop[0][0] - p[0], stop[0][1] - p[1]) < 120);
+    const at = cell(p).join();
+    if (!tags?.name || !near.has(at) || (!inLondon(p) && !called.has(at))) continue;
+    if (!places.has(tags.name)) places.set(tags.name, []);
+    const same = places.get(tags.name).find((stop) => Math.hypot(stop[0][0] - p[0], stop[0][1] - p[1]) < 120);
     if (same) same.push(p);
-    else stops.get(tags.name).push([p]);
+    else places.get(tags.name).push([p]);
   }
   const middle = (points) => [0, 1].map((axis) => points.reduce((sum, p) => sum + p[axis], 0) / points.length);
-  return [...stops].flatMap(([name, all]) =>
+  return [...places].flatMap(([name, all]) =>
     all.map((points) => ({ type: 'Feature', properties: { station: true, name }, geometry: { type: 'Point', coordinates: toDegrees(middle(points)) } }))
   );
 }

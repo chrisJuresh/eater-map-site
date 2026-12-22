@@ -8,6 +8,7 @@ describe('resolveLine', () => {
     [{ name: 'Southern: Brighton → London Victoria', operator: 'Greater Thameslink Railway', brand: 'Southern' }, 'Southern'],
     [{ name: 'Great Northern: Moorgate → Welwyn', operator: 'Greater Thameslink Railway', brand: 'Great Northern' }, 'Great Northern'],
     [{ name: 'Gatwick Express: Brighton → London Victoria', operator: 'Greater Thameslink Railway', brand: 'Gatwick Express' }, 'Gatwick Express'],
+    [{ name: 'Southern: Littlehampton → London Victoria', operator: 'Greater Thameslink Railway' }, 'Southern'],
     [{ name: 'Thameslink: Bedford → Brighton', operator: 'Govia Thameslink Railway' }, 'Thameslink'],
     [{ name: 'LNWR: London Euston → Crewe', operator: 'West Midlands Trains', brand: 'London Northwestern Railway' }, 'London Northwestern Railway']
   ])('tells apart the brands one company runs: %o', (tags, line) => expect(name(tags)).toBe(line));
