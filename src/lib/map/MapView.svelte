@@ -117,6 +117,8 @@
         dark: app.dark,
         anyTime: app.when === 'any',
         eater38: app.eater38,
+        within: app.within,
+        journeys: app.journeys,
         // Docked, the stations no longer sit at the point they are measured from,
         // so that point gets a mark of its own.
         root: app.stationsDocked ? app.linesPopup : null
@@ -262,6 +264,8 @@
     app.selected;
     app.userLocation;
     app.eater38;
+    app.within;
+    app.journeys;
     if (mapReady) {
       renderer?.schedule();
       settleSoon();

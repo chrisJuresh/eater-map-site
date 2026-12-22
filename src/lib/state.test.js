@@ -47,3 +47,22 @@ it('keeps the selected restaurant in its place when it closes while you look at 
   app.select(b);
   expect(app.filtered).toEqual([a, b, c]);
 });
+
+it('tells the places within a travel time from the ones further off, once it knows where you are', () => {
+  const app = new AppState();
+  const spot = (id, north) => ({ id, lat: 51.4 + north, lon: -0.1, priceRange: '$', searchText: id, nameText: id, guideText: '' });
+  const [near, far] = [spot('near', 0.001), spot('far', 0.2)];
+  app.setRestaurants([far, near], null);
+  app.withinOn = true;
+  expect(app.within).toBeNull();
+  expect(app.isFar(far)).toBe(false);
+  app.userLocation = { lat: 51.4, lon: -0.1, accuracy: 10 };
+  app.withinMinutes = 15;
+  expect(app.within).toBeNull(); // not until the journeys are more than a guess
+  app.onlyGuesses = true;
+  expect(app.within).toBe(15);
+  expect([near, far].map((r) => app.isFar(r))).toEqual([false, true]);
+  expect(app.journeys.get(near).made).toBe(0);
+  app.withinOn = false;
+  expect(app.isFar(far)).toBe(false);
+});

@@ -17,7 +17,7 @@
   }
 </script>
 
-<button type="button" class:active={app.eater38} aria-label="Eater 38" aria-pressed={app.eater38} title="Eater’s 38 best restaurants in London" onclick={toggle}>
+<button type="button" class:active={app.eater38} class:crowded={app.withinOn} aria-label="Eater 38" aria-pressed={app.eater38} title="Eater’s 38 best restaurants in London" onclick={toggle}>
   <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
     <path d="M12 3.4l2.65 5.37 5.93.86-4.29 4.18 1.01 5.9L12 16.92l-5.3 2.79 1.01-5.9-4.29-4.18 5.93-.86z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
   </svg>
@@ -76,6 +76,17 @@
   /* On the words, not their column: padding would keep it open. */
   .label span {
     padding: 0 4px 0 7px;
+  }
+
+  /* No room for both names on a phone: the filled star says it. */
+  @media (max-width: 430px) {
+    button.active.crowded {
+      grid-template-columns: 20px 0fr;
+    }
+
+    .crowded .label {
+      opacity: 0;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
