@@ -361,7 +361,7 @@
     <ZoomControls {app} onZoom={(d) => mapView?.zoomBy(d)} onLocate={() => mapView?.locate({ restart: true })} />
     <div class="filters">
       <OpenFilter {app} />
-      <ListToggle {app} onShowAll={showAllOnMap} />
+      <ListToggle {app} onMap={(r) => mapView?.isOnMap(r) ?? true} onShowAll={showAllOnMap} />
     </div>
     <LinesPopup {app} />
 

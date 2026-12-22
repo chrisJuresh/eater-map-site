@@ -3,14 +3,16 @@
    *  opens out to say what it is showing while it is on. */
   import { inEater38 } from '../data.js';
 
-  let { app, onShowAll } = $props();
+  let { app, onMap, onShowAll } = $props();
 
   function toggle() {
-    const somewhereElse = !app.inView.some(inEater38);
     app.eater38 = !app.eater38;
     app.notice = null;
     if (!app.eater38) return;
-    // All of them are in London, so from anywhere else the map goes empty.
+    // All of them are in London, so from anywhere else the map goes empty. Asked of the
+    // map, since the list of what is in view can be a moment behind.
+    const listed = app.restaurants.filter(inEater38);
+    const somewhereElse = listed.length > 0 && !listed.some(onMap);
     app.notify('Eater’s 38 best restaurants in London', somewhereElse ? { label: 'Show them', run: onShowAll } : null);
   }
 </script>
