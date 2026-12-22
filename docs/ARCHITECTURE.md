@@ -204,7 +204,10 @@ src/
   together leave under `STATION_DOCK_MIN_BAND` of map. A tapped point on the rail
   network gets a mark on the map, since the strip no longer points at it. The pane
   described next is the desktop layout; there it opens beside the whole fan
-  (`gapX`), not beside the dot. What is listed is the same in both.
+  (`gapX`), not beside the dot. What is listed is the same in both. That the strip
+  scrolls is shown three ways: the row fades out at an edge with more beyond it, an
+  arrow on the right moves along it, and there is a dot to each station (`strip.js`
+  says which is lit and how far a tap goes). All three go when everything fits.
 - **Stations popup**: the popup answers "what can I get from here?" — every
   station within `WALK_MINUTES_MAX` on foot of a ROOT place, nearest first, each
   with its walk time and the lines that serve it. The root is the selected
