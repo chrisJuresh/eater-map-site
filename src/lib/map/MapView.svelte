@@ -34,7 +34,6 @@
   let { app, initialView = null, onViewChange } = $props();
 
   let mapEl;
-  let markerCanvas;
   let map;
   let mapReady = $state(false);
   let stationsLoaded = $state(0); // bumps when /stations.json lands, to re-derive open popups
@@ -94,7 +93,6 @@
 
     renderer = new MarkerRenderer({
       map,
-      canvas: markerCanvas,
       host: mapEl,
       read: () => ({
         restaurants: app.filtered,
@@ -112,6 +110,8 @@
     });
 
     map.on('error', (event) => console.error('MapLibre error:', event.error?.message || event.error));
+    // Every time, not once: a new style (offline, a lost context) comes without the dots.
+    map.on('style.load', () => renderer.attach());
     // Not 'load': that waits for every tile, and on a poor connection can wait until
     // the map is next moved. The dots need none of them.
     map.once('style.load', () => {
@@ -124,15 +124,11 @@
       renderer.schedule();
       settleSoon();
     });
-    map.on('styledata', () => renderer.schedule());
     map.on('move', () => {
-      renderer.schedule();
       // The popups are pinned to a place on the map, so re-project them every
       // frame of the camera move.
       replacePopups();
     });
-    // The map has just painted this camera: put the dots on the same frame.
-    map.on('render', () => renderer.flush());
     map.on('moveend', () => {
       sliding = false;
       renderer.schedule();
@@ -603,18 +599,10 @@
 </script>
 
 <div class="map-canvas" bind:this={mapEl} role="application" aria-label="Restaurant map"></div>
-<canvas class="marker-layer" bind:this={markerCanvas} aria-hidden="true"></canvas>
 
 <style>
   .map-canvas {
     position: absolute;
     inset: 0;
-  }
-
-  .marker-layer {
-    position: absolute;
-    inset: 0;
-    z-index: 2;
-    pointer-events: none;
   }
 </style>

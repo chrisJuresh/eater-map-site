@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FAN_GAP, SELECTED_MARKER_RADIUS } from '../constants.js';
-import { MarkerRenderer } from './markers.js';
+import { MarkerRenderer, clusterRaised } from './markers.js';
 
 // Restaurants are placed in px at zoom 16 around the middle of a fake map, whose
 // `project` is the real Web Mercator maths, so zooming spreads them as it would.
@@ -32,7 +32,6 @@ function setup(restaurants, { zoom = 16, statuses } = {}) {
   };
   const renderer = new MarkerRenderer({
     map,
-    canvas: {},
     host: {},
     read: () => ({ restaurants: view.restaurants, selected: view.selected, userLocation: null, statuses })
   });
@@ -260,5 +259,24 @@ describe('selectionBox', () => {
     select(data[3]);
     const dot = renderer.selectionBox();
     expect(dot.right - dot.left).toBeLessThan(70);
+  });
+});
+
+describe('what is redrawn together', () => {
+  const dot = (x, y, home = { x, y }) => ({ x, y, home });
+
+  it('keeps dots that are far apart in pictures of their own', () => {
+    expect(clusterRaised([dot(0, 0), dot(300, 0)], 30)).toHaveLength(2);
+  });
+
+  it('joins dots that overlap, including two that only a third connects', () => {
+    const clusters = clusterRaised([dot(0, 0), dot(100, 0), dot(50, 0)], 30);
+    expect(clusters).toHaveLength(1);
+    expect(clusters[0].markers).toHaveLength(3);
+    expect(clusters[0].box).toEqual({ left: -30, right: 130, top: -30, bottom: 30 });
+  });
+
+  it('leaves room for the line back to where a dot came from', () => {
+    expect(clusterRaised([dot(100, 0, { x: 0, y: 50 })], 10)[0].box).toEqual({ left: -10, right: 110, top: -10, bottom: 60 });
   });
 });
