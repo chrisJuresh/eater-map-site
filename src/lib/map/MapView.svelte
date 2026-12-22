@@ -21,7 +21,7 @@
     SEARCH_ZOOM,
     clamp
   } from '../constants.js';
-  import { buildLocalStyle, buildOnlineStyle, LINE_QUERY_LAYERS, STATION_LAYER } from './style.js';
+  import { buildLocalStyle, buildOnlineStyle, LINE_QUERY_LAYERS, STATION_ICON, STATION_LAYER, stationIcon } from './style.js';
   import { createHoverIntent } from './hoverIntent.js';
   import { MarkerRenderer } from './markers.js';
   import { loadStations, stationsNow, stationsWithin } from '../stations.js';
@@ -34,7 +34,6 @@
   let { app, initialView = null, onViewChange } = $props();
 
   let mapEl;
-  let markerCanvas;
   let map;
   let mapReady = $state(false);
   let stationsLoaded = $state(0); // bumps when /stations.json lands, to re-derive open popups
@@ -94,16 +93,14 @@
 
     renderer = new MarkerRenderer({
       map,
-      canvas: markerCanvas,
       host: mapEl,
       read: () => ({
         restaurants: app.filtered,
         statuses: app.statuses,
         selected: app.selected,
-        searching: Boolean(app.searchText),
-        anyTime: app.when === 'any',
         userLocation: app.userLocation,
         dark: app.dark,
+        anyTime: app.when === 'any',
         // Docked, the stations no longer sit at the point they are measured from,
         // so that point gets a mark of its own.
         root: app.stationsDocked ? app.linesPopup : null
@@ -114,6 +111,13 @@
     });
 
     map.on('error', (event) => console.error('MapLibre error:', event.error?.message || event.error));
+    map.on('styleimagemissing', ({ id }) => {
+      if (id !== STATION_ICON || map.hasImage(id)) return;
+      const { image, options } = stationIcon();
+      map.addImage(id, image, options);
+    });
+    // Every time, not once: a new style (offline, a lost context) comes without the dots.
+    map.on('style.load', () => renderer.attach());
     // Not 'load': that waits for every tile, and on a poor connection can wait until
     // the map is next moved. The dots need none of them.
     map.once('style.load', () => {
@@ -126,15 +130,11 @@
       renderer.schedule();
       settleSoon();
     });
-    map.on('styledata', () => renderer.schedule());
     map.on('move', () => {
-      renderer.schedule();
       // The popups are pinned to a place on the map, so re-project them every
       // frame of the camera move.
       replacePopups();
     });
-    // The map has just painted this camera: put the dots on the same frame.
-    map.on('render', () => renderer.flush());
     map.on('moveend', () => {
       sliding = false;
       renderer.schedule();
@@ -605,18 +605,10 @@
 </script>
 
 <div class="map-canvas" bind:this={mapEl} role="application" aria-label="Restaurant map"></div>
-<canvas class="marker-layer" bind:this={markerCanvas} aria-hidden="true"></canvas>
 
 <style>
   .map-canvas {
     position: absolute;
     inset: 0;
-  }
-
-  .marker-layer {
-    position: absolute;
-    inset: 0;
-    z-index: 2;
-    pointer-events: none;
   }
 </style>

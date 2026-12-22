@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FAN_GAP, SELECTED_MARKER_RADIUS } from '../constants.js';
-import { MarkerRenderer, lookOf } from './markers.js';
+import { MarkerRenderer, clusterRaised, lookOf } from './markers.js';
 
 // Restaurants are placed in px at zoom 16 around the middle of a fake map, whose
 // `project` is the real Web Mercator maths, so zooming spreads them as it would.
@@ -32,9 +32,8 @@ function setup(restaurants, { zoom = 16, statuses } = {}) {
   };
   const renderer = new MarkerRenderer({
     map,
-    canvas: {},
     host: {},
-    read: () => ({ restaurants: view.restaurants, selected: view.selected, searching: view.searching, userLocation: null, statuses })
+    read: () => ({ restaurants: view.restaurants, selected: view.selected, userLocation: null, statuses })
   });
   /** Run the animation: `frames` of 1/60s, or until it comes to rest. */
   const run = (frames = 400) => {
@@ -80,28 +79,14 @@ describe('tapping', () => {
     expect(layer('a')).toBe('raised');
   });
 
-  it('leaves out a restaurant shut for good until street level, unless searched for or selected', () => {
-    const [gone, open] = [at('gone'), at('open', 90)];
-    const statuses = new Map([[gone, { state: 'gone', faded: true }]]);
-    const { view, renderer, placed } = setup([gone, open], { zoom: 14, statuses });
-    expect(Object.keys(placed())).toEqual(['open']);
-    expect(renderer.hitTest({ x: 200, y: 200 })).toBe(null);
-    view.selected = gone;
-    expect(Object.keys(placed())).toEqual(['gone', 'open']);
-    view.selected = null;
-    view.searching = true;
-    expect(Object.keys(placed())).toEqual(['gone', 'open']);
-    view.searching = false;
-    view.zoom = 16;
-    expect(Object.keys(placed())).toEqual(['gone', 'open']);
-  });
-
   it('does not draw a restaurant as open when nobody knows that it is', () => {
-    expect(lookOf({ state: 'open', faded: false }, {})).toBe('open');
-    expect(lookOf({ state: 'open', faded: false }, { mayHaveClosed: true })).toBe('check');
-    expect(lookOf({ state: 'unknown', faded: false }, {})).toBe('check');
-    expect(lookOf({ state: 'unknown', faded: false }, {}, true)).toBe('open'); // any time: hours do not matter
-    for (const state of ['shut', 'late', 'paused']) expect(lookOf({ state, faded: true }, {})).toBe('closed');
+    const open = { state: 'open', faded: false };
+    const unknown = { state: 'unknown', faded: false };
+    expect(lookOf(open, {})).toBe('open');
+    expect(lookOf(open, { mayHaveClosed: true })).toBe('check');
+    expect(lookOf(unknown, {})).toBe('check');
+    expect(lookOf(unknown, {}, true)).toBe('open'); // at any time, hours do not matter
+    expect(['shut', 'late', 'paused', 'gone'].map((state) => lookOf({ state, faded: true }, {}))).toEqual(['closed', 'closed', 'paused', 'gone']);
   });
 
   it('presses a fanned dot where it is drawn, not where it came from', () => {
@@ -284,5 +269,24 @@ describe('selectionBox', () => {
     select(data[3]);
     const dot = renderer.selectionBox();
     expect(dot.right - dot.left).toBeLessThan(70);
+  });
+});
+
+describe('what is redrawn together', () => {
+  const dot = (x, y, home = { x, y }) => ({ x, y, home });
+
+  it('keeps dots that are far apart in pictures of their own', () => {
+    expect(clusterRaised([dot(0, 0), dot(300, 0)], 30)).toHaveLength(2);
+  });
+
+  it('joins dots that overlap, including two that only a third connects', () => {
+    const clusters = clusterRaised([dot(0, 0), dot(100, 0), dot(50, 0)], 30);
+    expect(clusters).toHaveLength(1);
+    expect(clusters[0].markers).toHaveLength(3);
+    expect(clusters[0].box).toEqual({ left: -30, right: 130, top: -30, bottom: 30 });
+  });
+
+  it('leaves room for the line back to where a dot came from', () => {
+    expect(clusterRaised([dot(100, 0, { x: 0, y: 50 })], 10)[0].box).toEqual({ left: -10, right: 110, top: -10, bottom: 60 });
   });
 });

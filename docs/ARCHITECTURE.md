@@ -45,11 +45,13 @@ src/
                           online Protomaps API; a calm light flavour (soft land,
                           white roads, no POI icons or shields); rail + station
                           layers; layer ordering
-      markers.js          MarkerRenderer: canvas overlay — white-ringed dots
+      markers.js          MarkerRenderer: a layer of the map — white-ringed dots
                           drawn north to south at a flat 0.8, priced on top,
                           selected above all; sprite cache; the motion of every
                           dot that is not at rest; activate() = tap → select /
                           lines
+      glPainter.js        Puts 2D canvas images into the map's WebGL canvas for
+                          markers.js: sprites, flat-opacity groups, patches
       fan.js              Pure geometry: which overlapping dots open into a fan
                           at a zoom, and where each one goes
       hoverIntent.js      When the cursor gets to open the stations pane: at rest on
@@ -89,16 +91,24 @@ src/
 - **Nothing snaps**: anything about a dot that differs from rest (pushed aside by a
   fan, grown by selection) lives in `MarkerRenderer.motion` and
   springs to its target. Change the target and let it travel; do not write a
-  position straight to the screen. The dots are drawn on the map's own `render`
-  event, so they move in the same frame as the streets under them.
+  position straight to the screen.
+- **The dots are in the map's own canvas**, as a MapLibre custom layer on top of the
+  style. They were on a second canvas above it, drawn in the same frame, but a phone
+  may show two canvases' frames at different moments, so the dots swam against the
+  streets. Anything that has to stay put on the map while it moves belongs in this
+  layer. A new style arrives without it, hence `attach()` on every `style.load`.
 - **Closed restaurants**: the question is "will it be open when I get there, with
   time to eat?", answered by `openingStatus` for the arrival time (now plus the
   quicker of walking and public transport, by distance alone so it works offline).
-  Anything `faded` is drawn on its own layer at `CLOSED_LAYER_OPACITY` UNDER every
-  open dot, half as saturated; one that is gone for good is smaller and fainter
-  still, and one closed for now carries an amber `!` at every zoom where it is a
-  pixel or more. They stay tappable (an open dot wins a tie) because the data can be
-  wrong. Counts leave them out. Unknown hours are never faded.
+  A dot is louder the surer you are to eat there (`lookOf` and `LOOKS` in
+  `markers.js`): open is solid; hours unknown, or `mayHaveClosed`, is fainter with a
+  grey `?`; closed is smaller, fainter and half as saturated, with an amber `!` if it
+  is closed for now; shut for good is a small grey cross at every zoom. An outlined or
+  hollow dot was tried for "unknown" and drew the eye more than a solid one. The `?`
+  is left off where it is too small to read. Each is on a layer UNDER the one before,
+  and cut out beneath it (`prepareGroup`'s `above`), or a cross would show through a
+  see-through open dot and seem to be about it. All stay tappable (an open dot wins a
+  tie) because the data can be wrong. Counts leave out the closed ones, not the unknown.
 - **Status data**: `data/place-status.json`, from the private data repo, holds
   closures, renames and hours by Eater entry id; `scripts/dedupe.mjs` joins it on
   through `scripts/place-status.mjs`. Listed under every id of a merged restaurant, it survives a
@@ -108,8 +118,8 @@ src/
   touching its caps or its field mask.
 - **Rail overlay**: grey base of every track; National Rail (operator brand
   colours, taken slightly toward grey and white) below TfL lines (their own
-  colours), each group over a white casing so crossings are cased off; station
-  dots fade in from z10; basemap place labels render ABOVE the lines. Every rail line
+  colours), each group over a white casing so crossings are cased off; stations
+  fade in from z10, as white squares because a circle here is somewhere to eat; basemap place labels render ABOVE the lines. Every rail line
   layer (lines, casings, base) is at `RAIL_OPACITY` (0.7) of its own opacity, so
   the map shows through the network — but no line shows through another, because
   lines sharing a physical track are drawn side by side instead of on top of each
@@ -253,8 +263,8 @@ src/
      top would bury the tapped dot in specks, and wide tapered tails were tried and
      were too cluttered.
 
-  Closed restaurants are smaller in a fan, by how closed they are (`fanScale`): shut at
-  the moment, for some weeks, for good.
+  Restaurants are smaller in a fan by how little use they are (`LOOKS`): hours unknown,
+  shut at the moment, for some weeks, for good.
   Escape closes
   help → popups → details (which collapses the fan).
 - **Deduped details**: each record is one restaurant merged from many Eater
