@@ -7,6 +7,7 @@
     BOTTOM_CONTROLS,
     GB_FIT_BOUNDS,
     HOME_VIEW_PADDING,
+    HOVER_HOLD_PX,
     JUMP_MARKER_TOP_GAP,
     LINES_HIT_PX,
     LOCATION_ZOOM,
@@ -21,6 +22,7 @@
     clamp
   } from '../constants.js';
   import { buildLocalStyle, buildOnlineStyle, LINE_QUERY_LAYERS, STATION_LAYER } from './style.js';
+  import { createHoverIntent } from './hoverIntent.js';
   import { MarkerRenderer } from './markers.js';
   import { loadStations, stationsNow, stationsWithin } from '../stations.js';
 
@@ -47,6 +49,7 @@
   let userMove = false; // is the camera moving in the user's hands, or under ours?
   let keepClear = false; // hold the selection clear of the chrome until the user moves the map
   let sliding = false; // …by a slide that is under way
+  let hover; // when the cursor gets to open the stations pane (see hoverIntent.js)
   let popupFit = 0; // generation of the popups' placement decision
 
   onMount(() => {
@@ -101,7 +104,7 @@
         dark: app.dark,
         // Docked, the stations no longer sit at the point they are measured from,
         // so that point gets a mark of its own.
-        root: app.stationsDocked && !app.hoverLines ? app.linesPopup : null
+        root: app.stationsDocked ? app.linesPopup : null
       }),
       onVisibleCount: (count) => {
         if (app.visibleMarkerCount !== count) app.visibleMarkerCount = count;
@@ -125,8 +128,7 @@
     map.on('move', () => {
       renderer.schedule();
       // The popups are pinned to a place on the map, so re-project them every
-      // frame of the camera move. (A desktop drag also fires mousemove, which
-      // re-reads the point under the cursor and wins — as hover should.)
+      // frame of the camera move.
       replacePopups();
     });
     // The map has just painted this camera: put the dots on the same frame.
@@ -156,6 +158,8 @@
     // selection owns the root. (The popup is pointer-events:none, so it never
     // eats the next tap.)
     map.on('click', (event) => {
+      const hovered = app.pinnedLines ? null : app.hoverLines;
+      hover.clear();
       const action = renderer.activate(event.point, { touch: isTouch(event) });
       if (action?.type === 'select') {
         app.linesPopup = null;
@@ -163,14 +167,22 @@
         revealSelection();
         return;
       }
-      app.linesPopup = railUnder(event.point) ? stationsPopupAt(event.point) : null;
+      // Pressing the line whose stations are already showing keeps that pane,
+      // rather than swapping it for one a few px away.
+      const keep = hovered && Math.hypot(hovered.x - event.point.x, hovered.y - event.point.y) <= HOVER_HOLD_PX;
+      app.linesPopup = railUnder(event.point) ? (keep ? hovered : stationsPopupAt(event.point)) : null;
     });
-    // Desktop hover: the stations around whatever the cursor is over (touch
-    // devices rely on the tap above). hitTest is non-mutating, so hovering never
-    // disturbs the tap-cycle state.
+    // Desktop hover: the stations around wherever the cursor rests, until a press
+    // pins some (touch devices rely on the tap above). hitTest is non-mutating, so
+    // hovering never disturbs the tap-cycle state.
+    hover = createHoverIntent({
+      root: () => app.hoverLines,
+      show: (point) => (app.hoverLines = stationsPopupAt(point)),
+      hide: () => (app.hoverLines = null)
+    });
     map.on('touchstart', () => {
       touchSyntheticMove = true;
-      app.hoverLines = null; // the tap owns the popup from here
+      hover.clear(); // the tap owns the popup from here
     });
     map.on('mousemove', (event) => {
       if (!canHover) return;
@@ -178,16 +190,22 @@
         touchSyntheticMove = false;
         return;
       }
+      // Dragging the map: the pane rides along with it.
+      if (event.originalEvent.buttons) {
+        hover.hold();
+        return;
+      }
       // A restaurant and a line can share a point, and one must not hide the
-      // other: rail under the cursor opens the popup either way.
+      // other: rail under the cursor counts either way.
       const overRestaurant = Boolean(renderer.hitTest(event.point));
       // Not over an open fan, though: there the cursor is choosing between dots,
       // and a pane opening beside it would cover the ones it is choosing from.
       const overRail = !(renderer.isFanOpen() && overRestaurant) && railUnder(event.point);
-      app.hoverLines = overRail ? stationsPopupAt(event.point) : null;
+      if (app.pinnedLines) hover.clear();
+      else hover.move(event.point, overRail);
       map.getCanvas().style.cursor = overRestaurant || overRail ? 'pointer' : '';
     });
-    map.on('mouseout', () => (app.hoverLines = null));
+    map.on('mouseout', () => hover.leave());
 
     resizeObserver = new ResizeObserver(() => {
       map?.resize();
@@ -205,6 +223,7 @@
     locate();
 
     return () => {
+      hover.hold();
       resizeObserver?.disconnect();
       stopLocationTracking();
       if (settleFrame) cancelAnimationFrame(settleFrame);
