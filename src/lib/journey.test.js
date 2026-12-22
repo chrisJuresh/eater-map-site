@@ -92,7 +92,18 @@ describe('without a graph to go by', () => {
     const [here, there] = journeysTo(null, at(0), [at(0), at(10)], {});
     expect(here).toEqual({ minutes: 0, made: 0 });
     expect(there.minutes).toBeCloseTo(45, 0);
-    expect(journeysTo(network, at(0), [{ lat: 53.4, lon: -2.2 }], {})[0].minutes).toBeGreaterThan(120);
+  });
+
+  it('allows for fast trains from further out', () => {
+    const soho = { lat: 51.5136, lon: -0.1365 };
+    const from = (lat, lon) => journeysTo(network, { lat, lon }, [soho], {})[0];
+    // TfL's planner says 83 and 103 minutes; it does not go as far as Manchester.
+    expect(Math.abs(from(51.2365, -0.5703).minutes - 83)).toBeLessThan(15); // Guildford
+    expect(Math.abs(from(51.752, -1.2577).minutes - 103)).toBeLessThan(15); // Oxford
+    const manchester = from(53.4794, -2.2453);
+    expect(manchester.minutes).toBeGreaterThan(150);
+    expect(manchester.minutes).toBeLessThan(210);
+    expect(manchester.made).toBe(RAIL);
   });
 });
 
