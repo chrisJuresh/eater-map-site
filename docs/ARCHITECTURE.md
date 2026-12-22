@@ -165,6 +165,10 @@ src/
   between trains or buses, and several bus routes over the same road count as one that
   comes more often. The only thing asked for live is TfL's line status (`service.js`),
   for lines that are shut or delayed; bus diversions are not known about.
+  Buses stop at the edge of London (`BOX` in `tfl.mjs`), but in Essex trains are followed on
+  to Southend and Chelmsford (`hasTrains`). A graph cut off short of a town is worse than none:
+  from the north of Grays, one stop within a walk was enough to be trusted over the guess,
+  and Canary Wharf came out at 124 minutes when it is 76.
 - **Walking distance** is the straight line times 1.3, but by way of the nearest
   bridge or foot tunnel when the Thames is between (`river.js`): Wapping to
   Rotherhithe is 400 m of water and two miles on foot.
