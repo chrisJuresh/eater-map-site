@@ -22,10 +22,9 @@ describe('what Google says', () => {
     { id: 'n', name: 'N', lat: 3, lon: 3 }
   ]);
 
-  it('fills in a price where Eater gives none, for the filter too', () => {
+  it('fills in a price where Eater gives none, without joining the Eater 38', () => {
     expect([eater, google, neither].map(priceTier)).toEqual(['$$', '$', '']);
-    expect(filterRestaurants([eater, google, neither], '', '$')).toEqual([google]);
-    expect(filterRestaurants([eater, google, neither], '', '$$$')).toEqual([]);
+    expect(filterRestaurants([eater, google, neither], '', true)).toEqual([eater]);
   });
 
   it('can be searched', () => {

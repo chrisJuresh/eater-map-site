@@ -13,8 +13,8 @@ export function markerOffset(index, count) {
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
 }
 
-/** Eater's price, which it gives for 38 places, or else Google's. Only Eater's colours a
- *  dot: there it marks Eater's own picks. */
+/** Eater's price, which it gives for 38 places, or else Google's. For showing and
+ *  searching only: `priceRange` is what marks the Eater 38, and must stay Eater's. */
 export const priceTier = (restaurant) => restaurant.priceRange || restaurant.google?.price || '';
 
 /** Annotate raw entries with numeric coords, ring offsets, and search text. */
