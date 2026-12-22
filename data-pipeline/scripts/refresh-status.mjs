@@ -140,7 +140,8 @@ export function applyPlace(record, place, today) {
     const kind = state === 'CLOSED_PERMANENTLY' ? 'permanent' : 'temporary';
     // Same news as before: keep the fuller account of it.
     if (closed === kind) return { ...next, closed, ...(until && until >= today ? { until, ...(hours ? { hours } : {}) } : {}), ...(since ? { since } : {}), ...(note ? { note } : {}), ...(source ? { source } : {}) };
-    return { ...next, closed: kind, since: today.slice(0, 7) };
+    // Only a place Google had already shown us open can be said to have closed just now.
+    return { ...next, closed: kind, ...(record.googleId ? { since: today.slice(0, 7) } : {}) };
   }
   // Found by its id under another name: it has been renamed where it stands.
   const name = place.displayName?.text;
@@ -169,6 +170,9 @@ export const matchPlace = (restaurant, places) =>
       [restaurant.name, restaurant.nameCore].some((name) => sameName(name, p.displayName?.text))
   ) ?? null;
 
+/** Closed on circumstantial evidence only: no article or notice, and Google not yet asked. */
+const unproven = (p) => p?.closed === 'permanent' && !p.source && !p.googleId;
+
 /** Restaurants to check, those that have waited longest first. */
 export function queue(restaurants, places, now) {
   const byId = new Map(places.flatMap((p) => p.ids.map((id) => [id, p])));
@@ -179,9 +183,10 @@ export function queue(restaurants, places, now) {
       const ids = [restaurant.id, ...(restaurant.aliases ?? [])];
       return { restaurant, ids, record: ids.map((id) => byId.get(id)).find(Boolean) ?? null };
     })
-    .filter(({ record }) => record?.by !== 'hand' && !(record?.closed === 'permanent' && last(record) > goneSince))
-    // Never seen by Google, or in doubt, goes ahead of a routine re-check.
-    .map((item) => ({ ...item, key: `${item.record?.googleId || item.record?.tried ? 1 : 0}${item.record?.doubt ? 0 : 1}${last(item.record)}` }))
+    .filter(({ record }) => record?.by !== 'hand' && !(record?.closed === 'permanent' && !(unproven(record) && !record.tried) && last(record) > goneSince))
+    // Never seen by Google, or in doubt, goes ahead of a routine re-check. A wrong
+    // closure hides somewhere open, so an unproven one counts as in doubt.
+    .map((item) => ({ ...item, key: `${item.record?.googleId || item.record?.tried ? 1 : 0}${item.record?.doubt || unproven(item.record) ? 0 : 1}${last(item.record)}` }))
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
