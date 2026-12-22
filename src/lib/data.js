@@ -48,10 +48,17 @@ export function annotateRestaurants(items) {
   });
 }
 
-/** The text+price filter used by search, markers, and the in-view list. */
-export function filterRestaurants(restaurants, searchText, priceFilter) {
+/** One of "The 38 Best London Restaurants". No other Eater guide gives a price, so
+ *  having one is what tells them apart. */
+export function inEater38(restaurant) {
+  return Boolean(restaurant?.priceRange);
+}
+
+/** The filter used by search, markers, and the in-view list: the text, and whether
+ *  to keep to the Eater 38. */
+export function filterRestaurants(restaurants, searchText, eater38 = false) {
   return restaurants.filter((restaurant) => {
-    if (priceFilter !== 'all' && restaurant.priceRange !== priceFilter) return false;
+    if (eater38 && !inEater38(restaurant)) return false;
     if (!searchText) return true;
     return restaurant.searchText.includes(searchText);
   });

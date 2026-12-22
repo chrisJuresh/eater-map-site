@@ -143,6 +143,12 @@ export const MARKER_RADIUS_STOPS = [
   [13, 6.4],
   [15, 10]
 ];
+/** The same for the Eater 38 shown on their own: so few that they can be big enough to
+ *  find from across the city. Never bigger than a fanned dot, which they become. */
+export const LIST_RADIUS_STOPS = [
+  [11, 9],
+  [15, 11]
+];
 export const SELECTED_MARKER_RADIUS = 14;
 /** How far the selected dot's rings reach beyond its radius: its white one, then a
  *  dark one that no other dot has. */
@@ -185,18 +191,6 @@ export const FAN_FADE_RATE = 16;
 /** Room kept between an open fan and whatever chrome is around it. */
 export const FAN_EDGE_PAD = 12;
 
-export const PRICES = ['all', '$', '$$', '$$$', '$$$$'];
-
-export const ROADMAP_ITEMS = [
-  'Add rating information',
-  'Add Google Maps cuisine categories',
-  'Add Google Maps descriptions',
-  'Validate existing data against Google Maps',
-  'Use Google Maps price ranges',
-  'Add other countries',
-  'Expand to a larger database'
-];
-
 /** Marker fill by price tier. In dark, the near-black tier turns near-white and the
  *  others are a shade lighter, so all of them stand off the land. */
 export function markerColor(priceRange, dark = false) {
@@ -224,9 +218,8 @@ export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
-/** Dot radius at a zoom: straight lines between MARKER_RADIUS_STOPS. */
-export function markerRadius(zoom) {
-  const stops = MARKER_RADIUS_STOPS;
+/** Dot radius at a zoom: straight lines between the stops. */
+export function markerRadius(zoom, stops = MARKER_RADIUS_STOPS) {
   if (zoom <= stops[0][0]) return stops[0][1];
   for (let i = 1; i < stops.length; i++) {
     const [z0, r0] = stops[i - 1];
