@@ -13,7 +13,14 @@ const REQUEST_GAP_MS = 1300; // 46 a minute
 
 /** Greater London and a little over: the same box stations.json covers. */
 export const BOX = { south: 51.25, north: 51.72, west: -0.56, east: 0.31 };
-export const inBox = ({ lat, lon }) => lat > BOX.south && lat < BOX.north && lon > BOX.west && lon < BOX.east;
+const within = (box) => ({ lat, lon }) => lat > box.south && lat < box.north && lon > box.west && lon < box.east;
+export const inBox = within(BOX);
+/** In Essex trains are followed on to Southend and Chelmsford. Cut off at the box, Grays had
+ *  no station and its journeys were a guess from the distance. Kent's side is left out:
+ *  thames.json ends at Gravesend, and past it you would seem to walk across the water. */
+const ESSEX_BOX = { south: 51.455, north: 51.75, west: 0.3, east: 0.85 };
+const inEssex = within(ESSEX_BOX);
+export const hasTrains = (at) => inBox(at) || inEssex(at);
 
 /** Which schedule is for a weekday, a Saturday, a Sunday. */
 export const DAYS = [/monday|tuesday|weekday/i, /saturday/i, /sunday/i];

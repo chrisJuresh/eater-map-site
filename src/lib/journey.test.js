@@ -122,6 +122,19 @@ describe('across London', () => {
     expect(go(kingsCross, soho)).toBeLessThan(25);
   });
 
+  it('knows the trains from Grays, past the edge of London', () => {
+    // TfL's planner says 54 minutes from the station and 76 from the north of the town. With
+    // Grays left out of the graph they were 94 and 124, so a limit of 90 hid Canary Wharf.
+    const canaryWharf = { lat: 51.5049, lon: -0.0195 };
+    expect(Math.abs(go({ lat: 51.4757, lon: 0.3218 }, canaryWharf) - 54)).toBeLessThan(10);
+    expect(Math.abs(go({ lat: 51.489, lon: 0.33 }, canaryWharf) - 76)).toBeLessThan(10);
+  });
+
+  it('has the fast trains through Upminster', () => {
+    // From Basildon, where TfL's planner says 54.
+    expect(Math.abs(go({ lat: 51.57, lon: 0.457 }, { lat: 51.5049, lon: -0.0195 }) - 54)).toBeLessThan(15);
+  });
+
   it('takes longer in the dead of night, when only the weekend has trains', () => {
     const day = go(brixton, walthamstow);
     expect(go(brixton, walthamstow, { minute: 180, dayType: 0 })).toBeGreaterThan(day + 15);
