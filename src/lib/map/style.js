@@ -153,20 +153,44 @@ export function setRailOpacityScale(map, scale) {
   }
 }
 
-// Station dots (bundled), fading in from z10 so the zoomed-out network is lines.
+// Stations (bundled), fading in from z10 so the zoomed-out network is lines. Squares,
+// because a circle on this map is somewhere to eat.
+export const STATION_ICON = 'station-square';
+const STATION_HALF = 6; // half the square's side in the image, px
+
+/** The square as a distance field, which is what lets one image take either theme's
+ *  colours and a crisp edge at any size: 0.75 at the edge, falling by 1/8 per px. */
+export function stationIcon(ratio = 2) {
+  const size = 28 * ratio;
+  const corner = 2.2;
+  const data = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const [dx, dy] = [x, y].map((v) => Math.abs((v + 0.5) / ratio - 14) - (STATION_HALF - corner));
+      const distance = Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - corner;
+      data[(y * size + x) * 4 + 3] = 255 * (0.75 - (distance * ratio) / 8);
+    }
+  }
+  return { image: { width: size, height: size, data }, options: { sdf: true, pixelRatio: ratio } };
+}
+
 const stationDotLayer = (dark) => ({
   id: STATION_LAYER,
-  type: 'circle',
+  type: 'symbol',
   source: 'tube',
   minzoom: 10,
   filter: ['==', ['get', 'station'], true],
+  layout: {
+    'icon-image': STATION_ICON,
+    'icon-size': ['interpolate', ['linear'], ['zoom'], ...[10, 1.5, 12, 2.2, 14, 3.1, 16, 4].map((v, i) => (i % 2 ? v / STATION_HALF : v))],
+    'icon-allow-overlap': true,
+    'icon-ignore-placement': true
+  },
   paint: {
-    'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 1.6, 12, 2.4, 14, 3.4, 16, 4.4],
-    'circle-color': dark ? '#e5e5ea' : '#ffffff',
-    'circle-stroke-color': dark ? '#16181c' : '#1c1c1e',
-    'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10, 0.8, 12, 1.1, 16, 1.6],
-    'circle-opacity': ['interpolate', ['linear'], ['zoom'], 10, 0, 11, 1],
-    'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 10, 0, 11, 1]
+    'icon-color': dark ? '#e5e5ea' : '#ffffff',
+    'icon-halo-color': dark ? '#16181c' : '#1c1c1e',
+    'icon-halo-width': ['interpolate', ['linear'], ['zoom'], 10, 0.9, 12, 1.3, 16, 2],
+    'icon-opacity': ['interpolate', ['linear'], ['zoom'], 10, 0, 11, 1]
   }
 });
 const stationLabelLayer = (dark) => ({

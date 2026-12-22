@@ -21,7 +21,7 @@
     SEARCH_ZOOM,
     clamp
   } from '../constants.js';
-  import { buildLocalStyle, buildOnlineStyle, LINE_QUERY_LAYERS, STATION_LAYER } from './style.js';
+  import { buildLocalStyle, buildOnlineStyle, LINE_QUERY_LAYERS, STATION_ICON, STATION_LAYER, stationIcon } from './style.js';
   import { createHoverIntent } from './hoverIntent.js';
   import { MarkerRenderer } from './markers.js';
   import { loadStations, stationsNow, stationsWithin } from '../stations.js';
@@ -100,6 +100,7 @@
         selected: app.selected,
         userLocation: app.userLocation,
         dark: app.dark,
+        anyTime: app.when === 'any',
         // Docked, the stations no longer sit at the point they are measured from,
         // so that point gets a mark of its own.
         root: app.stationsDocked ? app.linesPopup : null
@@ -110,6 +111,11 @@
     });
 
     map.on('error', (event) => console.error('MapLibre error:', event.error?.message || event.error));
+    map.on('styleimagemissing', ({ id }) => {
+      if (id !== STATION_ICON || map.hasImage(id)) return;
+      const { image, options } = stationIcon();
+      map.addImage(id, image, options);
+    });
     // Every time, not once: a new style (offline, a lost context) comes without the dots.
     map.on('style.load', () => renderer.attach());
     // Not 'load': that waits for every tile, and on a poor connection can wait until

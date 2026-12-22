@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FAN_GAP, SELECTED_MARKER_RADIUS } from '../constants.js';
-import { MarkerRenderer, clusterRaised } from './markers.js';
+import { MarkerRenderer, clusterRaised, lookOf } from './markers.js';
 
 // Restaurants are placed in px at zoom 16 around the middle of a fake map, whose
 // `project` is the real Web Mercator maths, so zooming spreads them as it would.
@@ -77,6 +77,16 @@ describe('tapping', () => {
     expect(['a', 'b', 'c'].map(layer)).toEqual(['closed', 'priced', 'regular']);
     select(shut);
     expect(layer('a')).toBe('raised');
+  });
+
+  it('does not draw a restaurant as open when nobody knows that it is', () => {
+    const open = { state: 'open', faded: false };
+    const unknown = { state: 'unknown', faded: false };
+    expect(lookOf(open, {})).toBe('open');
+    expect(lookOf(open, { mayHaveClosed: true })).toBe('check');
+    expect(lookOf(unknown, {})).toBe('check');
+    expect(lookOf(unknown, {}, true)).toBe('open'); // at any time, hours do not matter
+    expect(['shut', 'late', 'paused', 'gone'].map((state) => lookOf({ state, faded: true }, {}))).toEqual(['closed', 'late', 'paused', 'gone']);
   });
 
   it('presses a fanned dot where it is drawn, not where it came from', () => {

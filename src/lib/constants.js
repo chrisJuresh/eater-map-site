@@ -126,10 +126,15 @@ export const MARKER_PADDING = 48;
 export const MARKER_LAYER_OPACITY = 0.8;
 /** Restaurants you would find closed: their own layer, under every open one, at
  *  this opacity and half their colour. */
-export const CLOSED_LAYER_OPACITY = 0.38;
-/** Shut for good is quieter still: fainter within that layer, and smaller. */
-export const GONE_OPACITY = 0.6;
-export const GONE_SCALE = 0.72;
+export const CLOSED_LAYER_OPACITY = 0.4;
+export const CLOSED_SCALE = 0.8;
+/** Hours unknown, or it may have closed: between the two, so it never outshines a
+ *  place that is known to be open. */
+export const CHECK_LAYER_OPACITY = 0.55;
+export const CHECK_SCALE = 0.9;
+/** Shut for good is a small cross rather than a dot, never smaller than this (px). */
+export const GONE_SCALE = 0.5;
+export const GONE_MIN_RADIUS = 2.6;
 /** Dot radius by zoom, interpolated between these stops so a dot grows and
  *  shrinks with the pinch. It used to step at zoom 12 and 14, which snapped every
  *  dot on the map to a new size mid-gesture. */
@@ -163,8 +168,9 @@ export const FAN_MAX = 14;
  *  it open and shut. */
 export const FAN_MAX_SLACK = 4;
 export const FAN_MARKER_RADIUS = 11.5;
-/** In a fan, a restaurant you would find closed is smaller by how closed it is:
+/** In a fan, a restaurant is smaller by how little use it is: hours unknown, closed
  *  for now, for some weeks, for good. */
+export const FAN_CHECK_SCALE = 0.92;
 export const FAN_CLOSED_SCALE = 0.82;
 export const FAN_PAUSED_SCALE = 0.74;
 export const FAN_GONE_SCALE = 0.62;

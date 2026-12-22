@@ -168,8 +168,10 @@ export class GlPainter {
    * @param {number} index
    * @param {{sprite: {canvas: HTMLCanvasElement, size: number}, x: number, y: number, alpha: number}[]} items
    *   bottom to top, `x` and `y` the middle of each
+   * @param {typeof items} [above] what will be laid over this group. It is cut out of
+   *   it, so that nothing here shows through a see-through dot on top
    */
-  prepareGroup(index, items) {
+  prepareGroup(index, items, above = []) {
     const { gl } = this;
     const width = gl.drawingBufferWidth;
     const height = gl.drawingBufferHeight;
@@ -192,7 +194,16 @@ export class GlPainter {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    this.seatAll(new Set(items.map((item) => item.sprite.canvas)));
+    this.seatAll(new Set([...items, ...above].map((item) => item.sprite.canvas)));
+    this.drawSprites(items);
+    if (!above.length) return;
+    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+    this.drawSprites(above);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  /** Sprites already in the atlas, into whatever is bound. */
+  drawSprites(items) {
     const { seats, size: atlasSize, texture } = this.atlas;
     this.start(items.length);
     for (const { sprite, x, y, alpha } of items) {
