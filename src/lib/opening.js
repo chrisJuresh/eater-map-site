@@ -14,13 +14,8 @@
 import {
   EARLY_ENTRY_MINUTES,
   LAST_ENTRY_MINUTES,
-  TRAVEL_IGNORE_MINUTES,
-  TRANSIT_BASE_MINUTES,
-  TRANSIT_MINUTES_PER_KM,
-  WALK_METRES_PER_MINUTE,
-  WALK_ROUTE_FACTOR
+  TRAVEL_IGNORE_MINUTES
 } from './constants.js';
-import { metresBetween } from './stations.js';
 
 const DAY = 1440;
 const DAY_MS = 86400000;
@@ -62,12 +57,11 @@ const weekday = (day) => (((day + 3) % 7) + 7) % 7; // 1 January 1970 was a Thur
 
 const sessionsOn = (restaurant, day) => restaurant.special?.[isoDate(day)] ?? restaurant.hours[weekday(day)] ?? [];
 
-/** Door-to-door minutes: on foot when that is quicker, otherwise public transport.
- *  A rough figure from the distance alone, so it needs no network. */
-export function travelMinutes(from, to) {
-  const metres = metresBetween(from, to);
-  const walk = (metres * WALK_ROUTE_FACTOR) / WALK_METRES_PER_MINUTE;
-  return Math.round(Math.min(walk, TRANSIT_BASE_MINUTES + (metres / 1000) * TRANSIT_MINUTES_PER_KM));
+/** The hour and kind of day a train timetable cares about: 0 a weekday, 1 Saturday,
+ *  2 Sunday. */
+export function serviceHour(ms) {
+  const { day, minute } = londonClock(ms);
+  return { hour: Math.floor(minute / 60), dayType: Math.max(0, weekday(day) - 4) };
 }
 
 /** The session under way at `minute` of `day`, running from the night before if
@@ -103,28 +97,24 @@ function nextOpening(restaurant, day, minute) {
 }
 
 /**
- * Where a restaurant stands for someone setting off from `from` at `now`.
+ * Where a restaurant stands for someone setting off at `now`, `journey` minutes away.
  *
  * `state`: 'gone' (shut for good) · 'paused' (shut for now) · 'shut' (closed then) ·
  * 'late' (open, but you would arrive as it closes) · 'open' · 'unknown' (no hours).
  * All but the last two are faded on the map.
  *
  * @param {any} restaurant
- * @param {{ now: number, at?: number | null, from?: {lat:number,lon:number} | null }} moment
+ * @param {{ now: number, at?: number | null, journey?: number }} moment
  *   `at` is a chosen arrival time; without one it is now plus the journey.
  */
-export function openingStatus(restaurant, { now, at = null, from = null }) {
+export function openingStatus(restaurant, { now, at = null, journey = 0 }) {
   if (restaurant.closed === 'permanent') return { state: 'gone', faded: true };
   // Shut for now, unless that is over by the time in question.
   if (restaurant.closed && !(restaurant.closedUntil < isoDate(londonClock(at ?? now).day))) return { state: 'paused', faded: true, until: restaurant.closedUntil };
   if (!restaurant.hours) return { state: 'unknown', faded: false };
 
-  let travel = 0;
-  if (at === null && from) {
-    const minutes = travelMinutes(from, restaurant);
-    // Looking at London from the other end of the country is planning, not setting off.
-    if (minutes <= TRAVEL_IGNORE_MINUTES) travel = minutes;
-  }
+  // Looking at London from the other end of the country is planning, not setting off.
+  const travel = at === null && journey <= TRAVEL_IGNORE_MINUTES ? Math.round(journey) : 0;
   const start = at ?? now;
   const { day, minute } = londonClock(start + travel * 60000);
   const session = sessionAt(restaurant, day, minute);

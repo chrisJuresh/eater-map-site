@@ -8,7 +8,8 @@
    *  pane that size always covered dots you might be reaching for. */
   import { fade } from 'svelte/transition';
   import { POPUP_EDGE_PAD, POPUP_FADE_MS, POPUP_GAP, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, clamp } from '../constants.js';
-  import { lineColorOnDark } from '../theme.js';
+  import { STRIP_ARROW, STRIP_FADE, nextStop, stationAt } from '../strip.js';
+  import { lineColorOnDark, lineColorOnLight } from '../theme.js';
   import StationGlyph from './StationGlyph.svelte';
 
   let { app, docked: forced = undefined } = $props();
@@ -66,6 +67,47 @@
       y: clamp(y, top + POPUP_EDGE_PAD, Math.max(top + POPUP_EDGE_PAD, bottom - POPUP_EDGE_PAD - height)) - y
     };
   });
+
+  // ---- The strip's own scroll --------------------------------------------------------
+  // What is out of sight to either side, and the station you are at: they set the fades,
+  // the arrow and the dots.
+  const ARROW_TARGET = 44;
+  let row = $state(null);
+  let along = $state({ before: 0, after: 0, station: 0 });
+
+  const measureRow = () => ({
+    starts: [...row.querySelectorAll('.station')].map((station, i) => (i ? station.offsetLeft : 0)),
+    view: row.clientWidth,
+    total: row.scrollWidth
+  });
+
+  function look() {
+    if (!row) return;
+    const size = measureRow();
+    const x = row.scrollLeft;
+    along = { before: Math.max(0, x), after: Math.max(0, size.total - size.view - x), station: stationAt(x, size) };
+  }
+
+  $effect(() => {
+    if (!row) return;
+    popup?.stations; // they can change under the same root
+    look();
+    const observer = new ResizeObserver(look);
+    observer.observe(row);
+    return () => observer.disconnect();
+  });
+
+  function showMore() {
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    row.scrollTo({ left: nextStop(row.scrollLeft, measureRow()), behavior: still ? 'auto' : 'smooth' });
+  }
+
+  // The arrow lets touches through to the row, or a swipe that starts on it, where the
+  // thumb is, would move nothing. So a press there arrives here. The button itself is
+  // what a keyboard or a screen reader presses.
+  function onRowClick(event) {
+    if (along.after > 1 && event.clientX > row.getBoundingClientRect().right - ARROW_TARGET) showMore();
+  }
 </script>
 
 {#snippet stationList(stations)}
@@ -78,7 +120,7 @@
       <span class="lines">
         {#each station.lines as line}
           <span class="line-chip">
-            <span class="line-swatch" style={`background: ${app.dark ? lineColorOnDark(line.color) : line.color};`}></span>
+            <span class="line-swatch" style={`background: ${(app.dark ? lineColorOnDark : lineColorOnLight)(line.color)};`}></span>
             {line.name}
           </span>
         {/each}
@@ -93,12 +135,34 @@
     <div
       class="lines-dock"
       class:on-sheet={app.detailsSheetTop && !app.sheetOverStrip}
+      class:scrolls={along.before + along.after > 1}
       role="group"
       aria-label="Nearby stations"
       style={`height: ${STATION_DOCK_HEIGHT}px; ${app.detailsSheetTop ? `top: ${app.detailsSheetTop - STATION_DOCK_HEIGHT - STATION_DOCK_GAP}px;` : ''}`}
     >
-      <StationGlyph size={15} />
-      {@render stationList(popup.stations)}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div
+        class="row"
+        bind:this={row}
+        onscroll={look}
+        onclick={onRowClick}
+        style={`--before: ${Math.min(STRIP_FADE, along.before)}px; --arrow: ${STRIP_ARROW * Math.min(1, along.after / STRIP_FADE)}px;`}
+      >
+        <StationGlyph size={15} />
+        {@render stationList(popup.stations)}
+      </div>
+      <button class="more" class:gone={along.after <= 1} type="button" aria-label="More stations" onclick={showMore}>
+        <svg viewBox="0 0 8 14" width="8" height="14" aria-hidden="true">
+          <path d="M1.5 1.5L7 7l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+      {#if popup.stations.length > 1}
+        <div class="dots" aria-hidden="true">
+          {#each popup.stations as _, i}
+            <i class:here={i === along.station}></i>
+          {/each}
+        </div>
+      {/if}
     </div>
   {/key}
 {:else if popup}
@@ -174,10 +238,6 @@
     right: 12px;
     bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) + 12px);
     z-index: 9;
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 0 14px;
     border-radius: var(--r-menu);
     background: var(--glass-sheet-float);
     -webkit-backdrop-filter: var(--glass-filter-heavy);
@@ -186,10 +246,88 @@
     color: var(--label);
     font-size: 13px;
     font-weight: 500;
+  }
+
+  /* What scrolls is inside the glass, so that the words fade at its edges and the glass
+     does not. The left edge fades as far as there is anything beyond it; the right one
+     gives its room to the arrow, and takes it back at the end. */
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    height: 100%;
+    padding: 0 14px;
+    border-radius: inherit;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
     touch-action: pan-x;
+    --fades: linear-gradient(
+      90deg,
+      transparent,
+      #000 var(--before),
+      #000 calc(100% - var(--arrow)),
+      transparent calc(100% - var(--arrow) / 2)
+    );
+    -webkit-mask-image: var(--fades);
+    mask-image: var(--fades);
+  }
+
+  /* The dots stand under the row, so it makes room for them. */
+  .scrolls .row:has(~ .dots) {
+    padding-bottom: 8px;
+  }
+
+  .more {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0 13px 0 0;
+    border: 0;
+    border-radius: inherit;
+    color: var(--label-secondary);
+    background: transparent;
+    pointer-events: none;
+    transition: opacity 160ms ease, visibility 160ms;
+  }
+
+  .more.gone {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  /* One to a station, the longer one being where you are. */
+  .dots {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 5px;
+    display: flex;
+    justify-content: center;
+    gap: 4px;
+    pointer-events: none;
+  }
+
+  .lines-dock:not(.scrolls) .dots {
+    display: none;
+  }
+
+  .dots i {
+    width: 4px;
+    height: 4px;
+    border-radius: var(--r-full);
+    background: var(--label-tertiary);
+    transition: width 200ms var(--ease-out), background-color 200ms ease;
+  }
+
+  .dots .here {
+    width: 10px;
+    background: var(--label-secondary);
   }
 
   /* The sheet throws its shadow upwards, and from under it the strip came out grey
@@ -201,11 +339,11 @@
     box-shadow: var(--glass-rim-strong), 0 -6px 20px rgba(0, 0, 0, 0.1);
   }
 
-  .lines-dock::-webkit-scrollbar {
+  .row::-webkit-scrollbar {
     display: none;
   }
 
-  .lines-dock > :global(svg) {
+  .row > :global(svg) {
     flex: 0 0 auto;
     color: var(--label-secondary);
   }
@@ -218,6 +356,14 @@
   .lines-dock .station + .station {
     padding-left: 14px;
     border-left: 0.5px solid var(--separator-strong);
+  }
+
+  /* The name stays while its lines go by, clear of the fade: six lines are wider than a
+     phone, and lines on their own do not say where they are from. */
+  .lines-dock .station-head {
+    position: sticky;
+    left: 28px;
+    align-self: flex-start;
   }
 
   /* The time sits by its station: there is no column of them to line up here. */

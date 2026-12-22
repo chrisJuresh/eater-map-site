@@ -8,6 +8,7 @@
 // the rendered map: a 20-minute walk reaches well past the viewport when zoomed
 // in, and queryRenderedFeatures can only see what is drawn.
 
+import { assetUrl } from './assets.js';
 import {
   STATION_LIST_MAX,
   STATION_MINUTES_FLOOR,
@@ -17,7 +18,7 @@ import {
   WALK_ROUTE_FACTOR
 } from './constants.js';
 
-export const STATIONS_URL = '/stations.json';
+export const STATIONS_URL = assetUrl('stations.json');
 
 const METRES_PER_DEG_LAT = 110574;
 const DEG_TO_RAD = Math.PI / 180;

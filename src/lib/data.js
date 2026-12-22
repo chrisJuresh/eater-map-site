@@ -1,5 +1,7 @@
 // Restaurant data loading, annotation, and filtering. Pure where possible.
 
+import { assetUrl } from './assets.js';
+
 /**
  * Spread markers that share the exact same coordinate into small rings so they
  * remain individually clickable.
@@ -17,6 +19,24 @@ export function markerOffset(index, count) {
  *  searching only: `priceRange` is what marks the Eater 38, and must stay Eater's. */
 export const priceTier = (restaurant) => restaurant.priceRange || restaurant.google?.price || '';
 
+/** The search text, from whatever of a restaurant has loaded so far. */
+function searchFields(item) {
+  // Deduped records carry descriptions[]/sources[]; fall back to single fields.
+  const descriptionTexts = item.descriptions?.length ? item.descriptions.map((d) => d.text) : [item.description];
+  const sourceTitles = item.sources?.length ? item.sources.map((s) => s.pageTitle) : [item.pageTitle];
+  // Guides spell a name differently ("Duck Soup", "Ducksoup"), and either must find it.
+  const sourceNames = item.sources?.map((s) => s.name) ?? [];
+  return {
+    searchText: [item.name, item.nowCalled, item.address, priceTier(item), item.openFor, item.bestFor, item.google?.kind, item.google?.text, ...descriptionTexts, ...sourceTitles, ...sourceNames]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase(),
+    // Ranking only: which part of searchText a query hit.
+    nameText: [item.name, item.nowCalled].filter(Boolean).join(' ').toLowerCase(),
+    guideText: [...sourceTitles, item.google?.kind].filter(Boolean).join(' ').toLowerCase()
+  };
+}
+
 /** Annotate raw entries with numeric coords, ring offsets, and search text. */
 export function annotateRestaurants(items) {
   const duplicateCounts = new Map();
@@ -30,24 +50,13 @@ export function annotateRestaurants(items) {
     const duplicateIndex = duplicateSeen.get(key) || 0;
     duplicateSeen.set(key, duplicateIndex + 1);
     const offset = markerOffset(duplicateIndex, duplicateCounts.get(key) || 1);
-    // Deduped records carry descriptions[]/sources[]; fall back to single fields.
-    const descriptionTexts = item.descriptions?.length ? item.descriptions.map((d) => d.text) : [item.description];
-    const sourceTitles = item.sources?.length ? item.sources.map((s) => s.pageTitle) : [item.pageTitle];
-    // Guides spell a name differently ("Duck Soup", "Ducksoup"), and either must find it.
-    const sourceNames = item.sources?.map((s) => s.name) ?? [];
     return {
       ...item,
       lat: Number(item.lat),
       lon: Number(item.lon),
       offsetX: offset.x,
       offsetY: offset.y,
-      searchText: [item.name, item.nowCalled, item.address, priceTier(item), item.openFor, item.bestFor, item.google?.kind, item.google?.text, ...descriptionTexts, ...sourceTitles, ...sourceNames]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase(),
-      // Ranking only: which part of searchText a query hit.
-      nameText: [item.name, item.nowCalled].filter(Boolean).join(' ').toLowerCase(),
-      guideText: [...sourceTitles, item.google?.kind].filter(Boolean).join(' ').toLowerCase()
+      ...searchFields(item)
     };
   });
 }
@@ -99,12 +108,36 @@ export function distanceMeters(a, b) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-export async function loadRestaurants(fetchFn = fetch) {
-  const response = await fetchFn('/data/restaurants.json');
+async function fetchJson(name, fetchFn) {
+  const response = await fetchFn(assetUrl(name));
   if (!response.ok) throw new Error(`Data request failed with ${response.status}`);
-  const payload = await response.json();
+  return response.json();
+}
+
+/** Every restaurant, without its descriptions and links (see scripts/site-data.mjs):
+ *  all the map needs to draw, in a seventh of the bytes. */
+export async function loadPlaces(fetchFn = fetch) {
+  const payload = await fetchJson('places.json', fetchFn);
   return {
     restaurants: annotateRestaurants(payload.restaurants || []),
     stats: payload.stats || null
   };
+}
+
+export const loadDetails = (fetchFn = fetch) => fetchJson('details.json', fetchFn);
+
+/** Fill in the descriptions and links, on the same objects: the map knows a restaurant
+ *  by identity, and it may already be selected. */
+export function addDetails(restaurants, details) {
+  for (const restaurant of restaurants) {
+    Object.assign(restaurant, details[restaurant.id]);
+    Object.assign(restaurant, searchFields(restaurant));
+  }
+}
+
+/** Both halves at once, for the dev pages. */
+export async function loadRestaurants(fetchFn = fetch) {
+  const [places, details] = await Promise.all([loadPlaces(fetchFn), loadDetails(fetchFn)]);
+  addDetails(places.restaurants, details);
+  return places;
 }

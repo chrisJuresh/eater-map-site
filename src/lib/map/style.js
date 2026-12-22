@@ -5,7 +5,8 @@
 
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import { BASEMAP_HANDOFF_ZOOM, ONLINE_TILE_URL } from '../constants.js';
-import { isDark, lineColorOnDark, toHex, toRgb } from '../theme.js';
+import { RAIL_LAYER, RAIL_MAX_ZOOM } from './railPacks.js';
+import { isDark, lineColorOnDark, lineColorOnLight, toHex, toRgb } from '../theme.js';
 
 function assetUrl(path) {
   const origin = typeof location !== 'undefined' ? location.origin : '';
@@ -13,19 +14,20 @@ function assetUrl(path) {
 }
 
 // The land colour, which label halos match so text sits in the map.
-const LAND = '#f5f3ef';
+const LAND = '#f3f0ea';
 const DARK_LAND = '#23262b';
 
 const ATTRIBUTION =
   '<a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a> &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
 
-// All rail from the bundled GeoJSON: a navy base of every passenger track
+// All rail, from static/tube-lines.geojson: a navy base of every passenger track
 // (complete coverage), plus colour-coded Tube/DLR/Overground/Elizabeth/rail
 // routes on top. Always visible so the whole network shows even at low zoom
 // (Protomaps omits most rail from low-zoom tiles and never colour-codes it).
-const TUBE_SOURCE = { type: 'geojson', data: '/tube-lines.geojson' };
-// Lines are at RAIL_OPACITY; where several share a track they are drawn as bands
-// side by side rather than stacked, so no line has to show through another. The builder
+// Cut into tiles at build time (see railPacks.js); MapView registers the protocol.
+const TUBE_SOURCE = { type: 'vector', tiles: ['rail://{z}/{x}/{y}'], maxzoom: RAIL_MAX_ZOOM };
+// Where several lines share a track they are drawn as bands side by side rather than
+// stacked, so no line has to show through another. The builder
 // bakes two numbers on each shared feature (data-pipeline/scripts/rail-stack.mjs):
 // `wf` is that line's 1/N share of the full width, and `oi` is which band it is,
 // counted in band widths out from the track centre. Both are absent on the vast
@@ -38,37 +40,37 @@ const TUBE_SOURCE = { type: 'geojson', data: '/tube-lines.geojson' };
 // that floor the stack widens instead of each band thinning, which is why the
 // offset is measured in bands rather than baked as a fraction of the stroke. The
 // floor is keyed off `wf`, so a line running alone keeps its tuned width.
-const MIN_BAND = 1.25;
+const RAIL_ZOOMS = [6, 8, 10, 13, 16];
+const MIN_BAND = [0.8, 1.05, 1.25, 1.25, 1.25];
 const BAND_WIDTH = ['coalesce', ['get', 'wf'], 1];
 const BAND_INDEX = ['coalesce', ['get', 'oi'], 0];
-const BAND_FLOOR = ['case', ['has', 'wf'], MIN_BAND, 0];
 // The zoom interpolate must be the OUTERMOST expression (MapLibre forbids nesting
 // a zoom curve inside another), so the band maths is repeated in every stop.
-const railBand = (px) => ['max', ['*', px, BAND_WIDTH], BAND_FLOOR];
-const RAIL_ZOOMS = [6, 10, 13, 16];
-const RAIL_WIDTHS = [0.9, 1.8, 3, 4.8];
-// White casing, px added on EACH side of a band at the same zooms, so a TfL line
-// crossing a National Rail one is cased off from it.
-const CASING_PX = [0.35, 0.8, 1.1, 1.5];
-const railCurve = (stop) => ['interpolate', ['linear'], ['zoom'], ...RAIL_ZOOMS.flatMap((z, i) => [z, stop(RAIL_WIDTHS[i], i)])];
-const LINE_WIDTH = railCurve((px) => railBand(px));
-const LINE_OFFSET = railCurve((px) => ['*', railBand(px), BAND_INDEX]);
-const CASING_WIDTH = railCurve((px, i) => ['+', railBand(px), 2 * CASING_PX[i]]);
-// Every rail line layer (lines, their casings and the grey base) at this share
-// of its own opacity, so the map shows through the network.
+const railBand = (px, i) => ['max', ['*', px, BAND_WIDTH], ['case', ['has', 'wf'], MIN_BAND[i], 0]];
+const railCurve = (stop) => ['interpolate', ['linear'], ['zoom'], ...RAIL_ZOOMS.flatMap((z, i) => [z, stop(i)])];
+// National Rail is thinner than TfL. At one width for both, the suburban lines were
+// most of the ink on a zoomed-out London and the Tube was lost among them.
+// `casing` is px added on EACH side of a band, so that crossing lines are cased
+// off from each other.
+const railWidths = (widths, casing) => ({
+  line: railCurve((i) => railBand(widths[i], i)),
+  offset: railCurve((i) => ['*', railBand(widths[i], i), BAND_INDEX]),
+  casing: railCurve((i) => ['+', railBand(widths[i], i), 2 * casing[i]])
+});
+const TFL_WIDTHS = railWidths([1, 1.4, 2.1, 3.2, 5], [0.35, 0.55, 0.8, 1.1, 1.5]);
+const NR_WIDTHS = railWidths([0.7, 0.9, 1.2, 2, 3.4], [0.25, 0.35, 0.5, 0.8, 1.2]);
+// Zoomed out a line is a pixel or two and needs all of its colour to be told from its
+// neighbours. Close up it is as wide as the street it runs along, so it lets the
+// map show through: down to RAIL_OPACITY.
 export const RAIL_OPACITY = 0.7;
+export const RAIL_OPACITY_STOPS = [[9, 0.95], [12, 0.88], [15, RAIL_OPACITY]];
+/** The grey base of every track. It is an underlay, so it stays faint. */
+export const RAIL_BASE_OPACITY_STOPS = [[10, 0.22], [16, 0.35]];
 // `scale` is 1 everywhere in the app — the dev-only /tune page is the only caller
 // that moves it, so the curves are built rather than stated as constants.
-const lineOpacity = (scale = 1) => Math.min(1, RAIL_OPACITY * scale);
-const baseOpacity = (scale = 1) => [
-  'interpolate',
-  ['linear'],
-  ['zoom'],
-  10,
-  Math.min(1, 0.32 * RAIL_OPACITY * scale),
-  16,
-  Math.min(1, 0.5 * RAIL_OPACITY * scale)
-];
+const opacityCurve = (stops) => (scale = 1) => ['interpolate', ['linear'], ['zoom'], ...stops.flatMap(([z, v]) => [z, Math.min(1, v * scale)])];
+const lineOpacity = opacityCurve(RAIL_OPACITY_STOPS);
+const baseOpacity = opacityCurve(RAIL_BASE_OPACITY_STOPS);
 const LINE_OPACITY = lineOpacity();
 const BASE_OPACITY = baseOpacity();
 
@@ -90,18 +92,18 @@ function softenNr(hex) {
   return toHex(rgb.map((v) => v + (grey - v) * 0.15).map((v) => v + (255 - v) * 0.12));
 }
 const OWN_COLOUR = ['coalesce', ['get', 'color'], '#666666'];
-const NR_COLOUR = ['match', ['get', 'color'], ...NR_COLORS.flatMap((hex) => [hex, softenNr(hex)]), OWN_COLOUR];
-// TfL's own colours, listed only because the dark map has to lighten some of them
-// (the black Northern line would vanish). style.test.js checks nothing is missing.
+// TfL's own colours, listed because each map has to shift a few of them: the black
+// Northern line would vanish on the dark one, and the Circle's yellow nearly does on
+// the light one. style.test.js checks nothing is missing.
 const TFL_COLORS = [
   '#e21836', '#95CDBA', '#000000', '#E32017', '#FFD300', '#00782A', '#B36305', '#A0A5A9', '#9B0056', '#F3A9BB',
   '#003688', '#606667', '#84B817', '#5BA763', '#D22730', '#EF9600', '#6950A1', '#0098D4', '#2774AE', '#00A4A7',
   '#893B67'
 ];
-const onDark = (colors, soften = (hex) => hex) => [
+const railColour = (colors, dark, soften = (hex) => hex) => [
   'match',
   ['get', 'color'],
-  ...colors.flatMap((hex) => [hex, lineColorOnDark(soften(hex))]),
+  ...colors.flatMap((hex) => [hex, (dark ? lineColorOnDark : lineColorOnLight)(soften(hex))]),
   OWN_COLOUR
 ];
 
@@ -111,12 +113,15 @@ const railLine = (id, filter, paint) => ({
   id,
   type: 'line',
   source: 'tube',
+  'source-layer': RAIL_LAYER,
   filter,
   layout: { 'line-join': 'round', 'line-cap': 'round' },
   paint
 });
-const casing = (id, filter, color) =>
-  railLine(id, filter, { 'line-color': color, 'line-width': CASING_WIDTH, 'line-offset': LINE_OFFSET, 'line-opacity': LINE_OPACITY });
+const casing = (id, filter, widths, dark) =>
+  railLine(id, filter, { 'line-color': dark ? '#16181c' : '#ffffff', 'line-width': widths.casing, 'line-offset': widths.offset, 'line-opacity': LINE_OPACITY });
+const colours = (id, filter, widths, color) =>
+  railLine(id, filter, { 'line-color': color, 'line-width': widths.line, 'line-offset': widths.offset, 'line-opacity': LINE_OPACITY });
 
 const railLayers = (dark) => [
   // Every passenger track (grey) — complete coverage.
@@ -127,10 +132,10 @@ const railLayers = (dark) => [
   }),
   // National Rail (below TfL so Overground/Tube/Elizabeth stay on top), then
   // Tube / DLR / Overground / Elizabeth / Tram / Cable car, each over its casing.
-  casing('rail-nr-casing', NR_FILTER, dark ? '#16181c' : '#ffffff'),
-  railLine('rail-nr', NR_FILTER, { 'line-color': dark ? onDark(NR_COLORS, softenNr) : NR_COLOUR, 'line-width': LINE_WIDTH, 'line-offset': LINE_OFFSET, 'line-opacity': LINE_OPACITY }),
-  casing('rail-tfl-casing', TFL_FILTER, dark ? '#16181c' : '#ffffff'),
-  railLine('rail-tfl', TFL_FILTER, { 'line-color': dark ? onDark(TFL_COLORS) : OWN_COLOUR, 'line-width': LINE_WIDTH, 'line-offset': LINE_OFFSET, 'line-opacity': LINE_OPACITY })
+  casing('rail-nr-casing', NR_FILTER, NR_WIDTHS, dark),
+  colours('rail-nr', NR_FILTER, NR_WIDTHS, railColour(NR_COLORS, dark, softenNr)),
+  casing('rail-tfl-casing', TFL_FILTER, TFL_WIDTHS, dark),
+  colours('rail-tfl', TFL_FILTER, TFL_WIDTHS, railColour(TFL_COLORS, dark))
 ];
 
 /**
@@ -178,6 +183,7 @@ const stationDotLayer = (dark) => ({
   id: STATION_LAYER,
   type: 'symbol',
   source: 'tube',
+  'source-layer': RAIL_LAYER,
   minzoom: 10,
   filter: ['==', ['get', 'station'], true],
   layout: {
@@ -197,6 +203,7 @@ const stationLabelLayer = (dark) => ({
   id: 'rail-station-labels',
   type: 'symbol',
   source: 'tube',
+  'source-layer': RAIL_LAYER,
   minzoom: 13.5,
   filter: ['==', ['get', 'station'], true],
   layout: {
@@ -214,6 +221,141 @@ const stationLabelLayer = (dark) => ({
   }
 });
 
+// ---- Land and water --------------------------------------------------------------
+// What you find your bearings by: which side of the river, which park, town or
+// country. Protomaps draws these faintly, fades the greens out between zoom 7 and 11,
+// and leaves out gardens (Kew), recreation grounds, meadows, canals and shorelines
+// altogether, so these layers replace its own. Every colour here is the same for
+// each feature of a layer, so that a theme switch costs nothing (see `themed`).
+const NATURE = {
+  light: {
+    builtup: '#e8e4dd', wide: '#deead2', lawn: '#d5e7c7', parkFar: '#b5d7a0', park: '#c2deaf', wood: '#b0d29e',
+    water: '#96c9ee', shore: '#6aa7d6', track: '#8f8c88', parkLabel: '#3a6e34', parkHalo: '#eaf3e2'
+  },
+  dark: {
+    builtup: '#2d3036', wide: '#24342b', lawn: '#263a2d', parkFar: '#2c5038', park: '#294733', wood: '#2c5239',
+    water: '#17425f', shore: '#33739c', track: '#7b808b', parkLabel: '#9bd0a6', parkHalo: '#1f3527'
+  }
+};
+const BUILT_UP = ['residential', 'commercial', 'retail', 'industrial', 'railway'];
+// Three strengths, so that somewhere to walk stands off a verge, and a whole
+// national park does not swallow the towns inside it.
+const WIDE_GREENS = ['national_park', 'protected_area', 'nature_reserve'];
+const LAWNS = ['grass', 'grassland', 'meadow', 'scrub', 'heath', 'allotments', 'playground'];
+const PARKS = ['park', 'garden', 'recreation_ground', 'golf_course', 'cemetery', 'village_green', 'common', 'zoo'];
+const WOODS = ['wood', 'forest'];
+const NAMED_GREENS = [...PARKS, ...WOODS, 'national_park', 'nature_reserve'];
+// Protomaps' own greens layer is left with the kinds that are not green.
+const OTHER_OPEN_LAND = ['glacier', 'sand', 'military', 'naval_base', 'airfield'];
+// London's lost rivers run in sewers. The tiles do not say so, and a river that is
+// not there is worse than none to steer by.
+const BURIED = [
+  'The Fleet', 'River Fleet', 'Fleet Sewer', 'Tyburn', 'River Tyburn', 'Tyburn Brook', 'Effra', 'River Effra', 'Walbrook',
+  'River Walbrook', 'Neckinger', 'River Neckinger', 'River Westbourne', 'River Peck', "Counter's Creek", 'Hackney Brook'
+];
+const NAME = ['coalesce', ['get', 'name:en'], ['get', 'name'], ''];
+const isKind = (...kinds) => ['in', ['get', 'kind'], ['literal', kinds]];
+const IN_THE_OPEN = ['all', ['!', ['in', NAME, ['literal', BURIED]]], ['!', ['in', 'Tunnel', NAME]]];
+// When a green may be named, and who wins the room. The tiles rate a garden square, a
+// golf club or a sports ground as highly as the great park it is in or beside, so
+// those wait until you are closer, and the residents' garden squares longer still.
+const RATED = ['coalesce', ['get', 'min_zoom'], 14];
+const PARK_NAME_ZOOM = [
+  'case',
+  ['any', isKind('golf_course', 'cemetery', 'recreation_ground'), ['in', 'Square', NAME], ['in', 'Club', NAME]],
+  ['max', 14, RATED],
+  ['all', isKind('garden'), ['>=', RATED, 14]],
+  16,
+  ['-', RATED, 0.5]
+];
+const byZoom = (...stops) => ['interpolate', ['linear'], ['zoom'], ...stops];
+// The coloured network covers this box and every track in it, so the basemap's plain
+// tracks are for everywhere else.
+const RAIL_BOX = {
+  type: 'Polygon',
+  coordinates: [[[-0.62, 51.2], [0.36, 51.2], [0.36, 51.77], [-0.62, 51.77], [-0.62, 51.2]]]
+};
+
+/** A basemap's layers (`layers()` from Protomaps), with ours in place of its greens,
+ *  rivers and railway. */
+function withNature(base, dark) {
+  const c = NATURE[dark ? 'dark' : 'light'];
+  const { source } = base.find((l) => l.id === 'water');
+  const pois = base.find((l) => l.id === 'pois');
+  const waterway = base.find((l) => l.id === 'water_waterway_label');
+  const fill = (id, kinds, color, opacity) => ({
+    id, type: 'fill', source, 'source-layer': 'landuse', filter: isKind(...kinds), paint: { 'fill-color': color, 'fill-opacity': opacity }
+  });
+  const water = (id, filter, paint, minzoom = 0) => ({
+    id, type: 'line', source, 'source-layer': 'water', minzoom, filter, layout: { 'line-join': 'round', 'line-cap': 'round' }, paint
+  });
+  // They take over from the satellite-derived land cover, which the tiles stop at z7.
+  const greenIn = byZoom(5.5, 0, 7, 1);
+  const replaced = {
+    landuse_park: (layer) => [
+      fill('landuse_builtup', BUILT_UP, c.builtup, byZoom(5.5, 0, 7, 1, 10.5, 1, 12.5, 0)),
+      { ...layer, filter: isKind(...OTHER_OPEN_LAND) },
+      fill('landuse_green_wide', WIDE_GREENS, c.wide, greenIn),
+      fill('landuse_green_lawn', LAWNS, c.lawn, greenIn),
+      // Deeper from far off, where a park is a few pixels and has to survive them.
+      fill('landuse_green_park', PARKS, byZoom(9, c.parkFar, 13, c.park), greenIn),
+      fill('landuse_wood', WOODS, c.wood, greenIn)
+    ],
+    landuse_urban_green: () => [],
+    landuse_zoo: () => [],
+    water_stream: (layer) => [{ ...layer, filter: ['all', isKind('stream'), IN_THE_OPEN], paint: { ...layer.paint, 'line-width': byZoom(14, 0.7, 18, 3) } }],
+    // Under the water's own fill, or a wide river has a line down the middle of it.
+    water: (layer) => [
+      water('water_canal', ['all', isKind('canal'), IN_THE_OPEN], { 'line-color': c.shore, 'line-width': byZoom(11, 0.7, 14, 1.6, 18, 5), 'line-opacity': byZoom(10.5, 0, 11.5, 0.8) }, 10),
+      water('water_river', ['all', isKind('river'), IN_THE_OPEN], { 'line-color': c.shore, 'line-width': byZoom(9, 0.5, 11, 1, 14, 2.6, 18, 12) }, 9),
+      layer
+    ],
+    water_river: () => [
+      // The edge is what makes water read at a glance, and it keeps the Thames in one
+      // piece when it is only a pixel wide.
+      water('water_shore', ['==', ['geometry-type'], 'Polygon'], { 'line-color': c.shore, 'line-width': byZoom(5, 0.5, 9, 1.1, 14, 1.1, 18, 2), 'line-opacity': 0.85 })
+    ],
+    water_waterway_label: (layer) => [{ ...layer, minzoom: 13, filter: ['all', isKind('canal'), IN_THE_OPEN] }],
+    // Rivers after the neighbourhoods, so ahead of them for room: the Thames lost every
+    // spot on it to some other name, at every zoom.
+    places_subplace: (layer) => [
+      layer,
+      { ...waterway, id: 'water_river_label', minzoom: 10.5, filter: ['all', isKind('river'), IN_THE_OPEN], layout: { ...waterway.layout, 'symbol-spacing': 400 } }
+    ],
+    // OSM's `locality` is a named spot where nobody lives (Bog Gate, King's Reach), and
+    // here it was set as large as a town.
+    places_locality: (layer) => [{ ...layer, filter: ['all', isKind('locality'), ['!=', ['get', 'kind_detail'], 'locality']] }],
+    roads_rail: () => [{
+      id: 'roads_rail',
+      type: 'line',
+      source,
+      'source-layer': 'roads',
+      filter: ['all', isKind('rail'), ['!', ['has', 'service']], ['!', ['in', ['get', 'kind_detail'], ['literal', ['yard', 'depot']]]], ['!', ['within', RAIL_BOX]]],
+      paint: { 'line-color': c.track, 'line-width': byZoom(9, 0.7, 12, 1.2, 14, 1.8, 18, 4), 'line-opacity': 0.75 }
+    }],
+    // Names only: an icon would read as one more place to eat. Under the place
+    // names in the stack, so they give way to them.
+    roads_labels_major: (layer) => [{
+      id: 'park_labels',
+      type: 'symbol',
+      source,
+      'source-layer': 'pois',
+      minzoom: 11,
+      filter: ['all', isKind(...NAMED_GREENS), ['>=', ['zoom'], PARK_NAME_ZOOM]],
+      layout: {
+        'text-field': pois.layout['text-field'],
+        'text-font': ['Noto Sans Medium'],
+        'text-size': byZoom(11, 10, 15, 12.5),
+        'text-max-width': 7,
+        'text-padding': 6,
+        'symbol-sort-key': PARK_NAME_ZOOM
+      },
+      paint: { 'text-color': c.parkLabel, 'text-halo-color': c.parkHalo, 'text-halo-width': 1.4 }
+    }, layer]
+  };
+  return base.flatMap((layer) => replaced[layer.id]?.(layer) ?? [layer]);
+}
+
 // ---- Basemap flavour -----------------------------------------------------------
 // Protomaps flavours are flat colour tables; these override `light` and `dark`. Casing and
 // road keys are grouped so the table states intent ("all casings this colour")
@@ -224,6 +366,7 @@ const CASING_KEYS = [
   'major_casing_early', 'highway_casing_early', 'bridges_other_casing', 'bridges_minor_casing',
   'bridges_link_casing', 'bridges_major_casing', 'bridges_highway_casing'
 ];
+const MAIN_CASING_KEYS = CASING_KEYS.filter((k) => /major|highway/.test(k));
 const TUNNEL_KEYS = ['tunnel_other', 'tunnel_minor', 'tunnel_link', 'tunnel_major', 'tunnel_highway'];
 const ROAD_KEYS = [
   'other', 'minor_service', 'minor_a', 'minor_b', 'bridges_other', 'bridges_minor',
@@ -237,28 +380,23 @@ function lightFlavor() {
     ...base,
     background: LAND,
     earth: LAND,
-    park_a: '#dcecd2',
-    park_b: '#c5e2b6',
-    wood_a: '#d6e9cc',
-    wood_b: '#bfddae',
-    scrub_a: '#deecd4',
-    scrub_b: '#cae4bc',
-    hospital: '#f3e8e7',
-    industrial: '#edebe7',
-    school: '#f2ede4',
+    hospital: '#efe2e0',
+    industrial: '#e6e2dc',
+    school: '#ece6da',
     pedestrian: '#f1eee8',
     beach: '#f4edd8',
     sand: '#f2ebda',
-    aerodrome: '#ebeaee',
-    runway: '#dedde2',
-    zoo: '#dcecd2',
-    military: '#ecebe6',
+    aerodrome: '#e0dfe7',
+    runway: '#cecdd8',
+    // Protomaps colours military land with its `zoo` key.
+    zoo: '#e9e5dc',
+    military: '#e9e5dc',
     glacier: '#ffffff',
-    water: '#aad4f0',
-    buildings: '#e9e5df',
-    railway: '#d2cdc5',
+    water: NATURE.light.water,
+    buildings: '#d9d3c8',
     boundaries: '#b8b3ab',
-    ...spread(CASING_KEYS, '#e3ded6'),
+    ...spread(CASING_KEYS, '#ddd7cd'),
+    ...spread(MAIN_CASING_KEYS, '#d3ccc0'),
     ...spread(TUNNEL_KEYS, '#efece7'),
     ...spread(TUNNEL_KEYS.map((k) => `${k}_casing`), '#e6e2db'),
     ...spread(ROAD_KEYS, '#ffffff'),
@@ -266,7 +404,7 @@ function lightFlavor() {
     roads_label_minor_halo: '#ffffff',
     roads_label_major: '#7c7c80',
     roads_label_major_halo: '#ffffff',
-    ocean_label: '#5a8bb8',
+    ocean_label: '#1f5583',
     subplace_label: '#6d6d72',
     subplace_label_halo: LAND,
     city_label: '#2c2c2e',
@@ -278,11 +416,11 @@ function lightFlavor() {
     address_label_halo: '#ffffff',
     landcover: {
       ...base.landcover,
-      grassland: '#dcecd0',
-      farmland: '#e3eed7',
-      forest: '#cde5c1',
-      scrub: '#e5ecd4',
-      urban_area: '#ece9e4',
+      grassland: '#d3e6c4',
+      farmland: '#e2ecd6',
+      forest: '#b9d8a8',
+      scrub: '#dee9cc',
+      urban_area: '#e3dfd7',
       barren: '#f3eee2',
       glacier: '#ffffff'
     }
@@ -301,26 +439,19 @@ function darkFlavor() {
     ...base,
     background: DARK_LAND,
     earth: DARK_LAND,
-    park_a: '#21352a',
-    park_b: '#243d2e',
-    wood_a: '#20332a',
-    wood_b: '#22392c',
-    scrub_a: '#223329',
-    scrub_b: '#24382c',
-    hospital: '#30282c',
-    industrial: '#272a2f',
-    school: '#2b2a2c',
+    hospital: '#372d31',
+    industrial: '#2d3035',
+    school: '#323033',
     pedestrian: '#2a2d33',
     beach: '#35322a',
     sand: '#35322a',
-    aerodrome: '#282a31',
-    runway: '#363942',
-    zoo: '#21352a',
-    military: '#282a2c',
+    aerodrome: '#31343d',
+    runway: '#454956',
+    zoo: '#2d3032',
+    military: '#2d3032',
     glacier: '#3a3f47',
-    water: '#16303f',
-    buildings: '#2c3036',
-    railway: '#4a4e57',
+    water: NATURE.dark.water,
+    buildings: '#353a42',
     boundaries: '#6b707b',
     ...spread(CASING_KEYS, '#1b1d21'),
     ...spread(TUNNEL_KEYS, '#2c2f35'),
@@ -332,7 +463,7 @@ function darkFlavor() {
     roads_label_minor_halo: DARK_LAND,
     roads_label_major: label,
     roads_label_major_halo: DARK_LAND,
-    ocean_label: '#86b6d9',
+    ocean_label: '#a3cfee',
     subplace_label: label,
     subplace_label_halo: DARK_LAND,
     city_label: '#f2f2f7',
@@ -344,11 +475,11 @@ function darkFlavor() {
     address_label_halo: DARK_LAND,
     landcover: {
       ...base.landcover,
-      grassland: '#22342a',
-      farmland: '#25322b',
-      forest: '#20372a',
-      scrub: '#273229',
-      urban_area: '#292c32',
+      grassland: '#263a2d',
+      farmland: '#26332b',
+      forest: '#2a4c35',
+      scrub: '#28362b',
+      urban_area: '#30333a',
       barren: '#312f2b',
       glacier: '#3a3f47'
     }
@@ -398,11 +529,11 @@ function localLayers(dark) {
   const flavor = buildFlavor(dark);
   // Coarse whole-country tiles below the handoff zoom; detailed restaurant-area
   // tiles at/above it. Namespacing keeps the two layer sets' ids unique.
-  const gbLayers = layers('gb', flavor, { lang: 'en' }).map((layer) => ({
+  const gbLayers = withNature(layers('gb', flavor, { lang: 'en' }), dark).map((layer) => ({
     ...layer,
     maxzoom: BASEMAP_HANDOFF_ZOOM
   }));
-  const detailLayers = layers('detail', flavor, { lang: 'en' }).map((layer) => ({
+  const detailLayers = withNature(layers('detail', flavor, { lang: 'en' }), dark).map((layer) => ({
     ...layer,
     id: `detail_${layer.id}`,
     minzoom: Math.max(layer.minzoom ?? 0, BASEMAP_HANDOFF_ZOOM)
@@ -412,7 +543,7 @@ function localLayers(dark) {
   return composeTransit([...gbLayers, ...detailLayers].filter((l) => !/(^|_)background$/.test(l.id)), dark);
 }
 
-const onlineLayers = (dark) => composeTransit(layers('world', buildFlavor(dark), { lang: 'en' }), dark);
+const onlineLayers = (dark) => composeTransit(withNature(layers('world', buildFlavor(dark), { lang: 'en' }), dark), dark);
 
 /** Offline: bundled GB tiles (coarse country + detailed restaurant areas). */
 export function buildLocalStyle(dark = false) {
