@@ -69,6 +69,13 @@ describe('statusFields', () => {
     expect(fields.hours).toHaveLength(7);
   });
 
+  it('carries what Google says, unless the place is gone', () => {
+    const google = { rating: 4.6, ratings: 765 };
+    expect(statusFields({ name: 'X', google })).toEqual({ google });
+    expect(statusFields({ name: 'X', closed: 'temporary', google })).toEqual({ closed: 'temporary', google });
+    expect(statusFields({ name: 'X', closed: 'permanent', google })).toEqual({ closed: 'permanent' });
+  });
+
   it('carries special days', () => {
     expect(statusFields({ name: 'X', hours: WEEK, special: { '2026-12-25': 'off' } }).special).toEqual({ '2026-12-25': [] });
   });

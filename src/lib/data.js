@@ -13,6 +13,10 @@ export function markerOffset(index, count) {
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
 }
 
+/** Eater's price, which it gives for 38 places, or else Google's. For showing and
+ *  searching only: `priceRange` is what marks the Eater 38, and must stay Eater's. */
+export const priceTier = (restaurant) => restaurant.priceRange || restaurant.google?.price || '';
+
 /** Annotate raw entries with numeric coords, ring offsets, and search text. */
 export function annotateRestaurants(items) {
   const duplicateCounts = new Map();
@@ -37,13 +41,13 @@ export function annotateRestaurants(items) {
       lon: Number(item.lon),
       offsetX: offset.x,
       offsetY: offset.y,
-      searchText: [item.name, item.nowCalled, item.address, item.priceRange, item.openFor, item.bestFor, ...descriptionTexts, ...sourceTitles, ...sourceNames]
+      searchText: [item.name, item.nowCalled, item.address, priceTier(item), item.openFor, item.bestFor, item.google?.kind, item.google?.text, ...descriptionTexts, ...sourceTitles, ...sourceNames]
         .filter(Boolean)
         .join(' ')
         .toLowerCase(),
       // Ranking only: which part of searchText a query hit.
       nameText: [item.name, item.nowCalled].filter(Boolean).join(' ').toLowerCase(),
-      guideText: sourceTitles.filter(Boolean).join(' ').toLowerCase()
+      guideText: [...sourceTitles, item.google?.kind].filter(Boolean).join(' ').toLowerCase()
     };
   });
 }
@@ -67,7 +71,7 @@ export function filterRestaurants(restaurants, searchText, eater38 = false) {
 /**
  * Order matches for the capped search dropdown: name hits, then restaurants
  * from a guide whose title matches ("chinese" → every restaurant in a Chinese
- * guide), then hits elsewhere in the text. Within each tier closed restaurants
+ * guide) or that Google calls that kind of place, then hits elsewhere in the text. Within each tier closed restaurants
  * come last, and only within it: a restaurant searched for by name must turn up
  * however closed it is. Otherwise stable.
  *

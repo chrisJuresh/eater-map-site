@@ -1,7 +1,7 @@
 <script>
   import { tick } from 'svelte';
   import { CENTRAL_LONDON, DESCRIPTION_VISIBLE_LINES, IN_VIEW_LIST_LIMIT, hasCoordinates } from '../constants.js';
-  import { closedRank, distanceMeters } from '../data.js';
+  import { closedRank, distanceMeters, priceTier } from '../data.js';
   import { buildShareUrl, getCitymapperUrl, getGoogleMapsUrl } from '../links.js';
   import { holidayCaveat, statusText, weekHours } from '../opening.js';
   import StatusIcon from './StatusIcon.svelte';
@@ -57,14 +57,20 @@
   const nameCore = $derived(selected?.nameCore || selected?.name || ''); // "Ombra" (bold)
   const namePost = $derived(selected?.namePost || ''); // " Bar & Restaurant"
 
+  // ---- What Google Maps says of it ------------------------------------------------
+  const google = $derived(selected?.google);
+  const price = $derived(selected ? [priceTier(selected), google?.spend].filter(Boolean).join(' ') : '');
+
   // ---- Descriptions (already sorted in the data: 38-best first, then longest) ---
-  const descriptions = $derived(
-    selected?.descriptions?.length
+  // Google's one line comes after Eater's, and always says whose it is.
+  const descriptions = $derived([
+    ...(selected?.descriptions?.length
       ? selected.descriptions
       : selected?.description
         ? [{ text: selected.description, pageTitle: selected.pageTitle, entryUrl: selected.entryUrl }]
-        : []
-  );
+        : []),
+    ...(google?.text ? [{ text: google.text, pageTitle: 'Google Maps', entryUrl: googleMapsUrl, google: true }] : [])
+  ]);
 
   // ---- Action targets — a picker appears when there is more than one -----------
   const guideLinks = $derived.by(() => {
@@ -368,7 +374,14 @@
     {/if}
     <h1 class="display-name" tabindex="-1">{#if namePre}<span class="name-affix">{namePre}</span>{/if}<span class="name-core">{nameCore}</span>{#if namePost}<span class="name-affix">{namePost}</span>{/if}</h1>
     <div class="meta-row">
-      {#if selected.priceRange}<span>{selected.priceRange}</span>{/if}
+      {#if google?.rating}
+        <span class="whole" role="img" aria-label={`Rated ${google.rating.toFixed(1)} out of 5 by ${google.ratings.toLocaleString()} on Google Maps`}
+          ><span class="star">★</span> {google.rating.toFixed(1)} ({google.ratings.toLocaleString()})</span
+        >
+      {/if}
+      {#if google?.kind}<span>{google.kind}</span>{/if}
+      {#if price}<span class="whole">{price}</span>{/if}
+      {#if google?.rating || google?.kind || google?.price}<span class="credit" translate="no">Google Maps</span>{/if}
       {#if selected.openFor}<span>{selected.openFor}</span>{/if}
     </div>
     </div>
@@ -419,7 +432,7 @@
           {#each descriptions as d, i (d.entryUrl || i)}
             <div class="desc-block">
               <p class="description">{d.text}</p>
-              {#if guideCount > 1 && d.entryUrl}
+              {#if (guideCount > 1 || d.google) && d.entryUrl}
                 <a class="desc-source" href={d.entryUrl} target="_blank" rel="noreferrer">{d.pageTitle}</a>
               {/if}
             </div>
@@ -604,8 +617,11 @@
                   <strong>{restaurant.name}</strong>
                   <span class="row-address">{#if app.statuses.get(restaurant)?.faded}{`${statusText(app.statuses.get(restaurant)).lead} · `}{/if}{restaurant.address}</span>
                 </span>
-                {#if restaurant.priceRange}
-                  <span class="row-side price">{restaurant.priceRange}</span>
+                {#if restaurant.google?.rating}
+                  <span class="row-side"><span class="star">★</span> {restaurant.google.rating.toFixed(1)}</span>
+                {/if}
+                {#if priceTier(restaurant)}
+                  <span class="row-side price">{priceTier(restaurant)}</span>
                 {/if}
                 <svg class="row-chevron" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
                   <path d="M9 4.5l7.5 7.5L9 19.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
@@ -744,7 +760,20 @@
     font-weight: 400;
   }
 
-  .meta-row span + span::before {
+  .meta-row .whole,
+  .meta-row .credit {
+    white-space: nowrap;
+  }
+
+  .star {
+    color: var(--orange);
+  }
+
+  .meta-row .credit {
+    font-size: 13px;
+  }
+
+  .meta-row > span + span::before {
     content: '·';
     margin-right: 7px;
     color: var(--label-tertiary);
