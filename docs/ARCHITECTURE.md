@@ -52,6 +52,8 @@ src/
                           lines
       fan.js              Pure geometry: which overlapping dots open into a fan
                           at a zoom, and where each one goes
+      hoverIntent.js      When the cursor gets to open the stations pane: at rest on
+                          rail, not in passing (no map in it, tested)
       MapView.svelte      Map lifecycle, events, geolocation, camera API
     ui/
       TopBar.svelte       Search + offline/install chip
@@ -152,8 +154,14 @@ src/
   with its walk time and the lines that serve it. The root is the selected
   restaurant when there is one (`selectionLines`), and otherwise the point
   tapped/hovered on the rail network (`linesPopup` / `hoverLines`); they take
-  precedence hover → tap → selection, and selecting clears the tap-rooted one so
-  the new selection owns the root. Walk time is crow-flies × `WALK_ROUTE_FACTOR`
+  precedence tap → selection → hover, and selecting clears the tap-rooted one so
+  the new selection owns the root. **What was pressed holds the pane** (`pinnedLines`):
+  passing the cursor over a line while a dot is selected leaves the dot's stations
+  alone, and pressing the line is what moves them there. When hover ranked first,
+  the pane left the dot for every line the cursor crossed and snapped back after.
+  With nothing pinned the pane opens where the cursor comes to rest on rail, holds
+  while the cursor stays near, and goes shortly after it leaves (`hoverIntent.js`,
+  `HOVER_*`). Changing root is a cross-fade between two panes, never a move. Walk time is crow-flies × `WALK_ROUTE_FACTOR`
   at `WALK_METRES_PER_MINUTE`; the list is capped at `STATION_LIST_MAX` because
   central London has ~14 inside the radius. Three cuts make the list say
   something new on every row: a line already reachable from a CLOSER station is

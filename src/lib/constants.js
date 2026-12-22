@@ -63,6 +63,15 @@ export const CENTRAL_LONDON = { lat: 51.5074, lon: -0.1278 };
  *  Only decides WHETHER a tap on the bare map opens the popup — what it lists is
  *  worked out from the root point, not from this hit. */
 export const LINES_HIT_PX = 6;
+/** Desktop hover: how long the cursor has to rest on rail before the stations
+ *  open there. Long enough that crossing the map opens nothing. */
+export const HOVER_REST_MS = 120;
+/** …how long they stay once it has left, so a slip off a thin line costs nothing. */
+export const HOVER_LINGER_MS = 220;
+/** …and how far it can wander from where they opened before they are out of date. */
+export const HOVER_HOLD_PX = 24;
+/** The stations pane fades between places rather than jumping. */
+export const POPUP_FADE_MS = 130;
 /** The walk the popup covers: every station you could reach on foot in this long. */
 export const WALK_MINUTES_MAX = 20;
 /** Unhurried pace, ~4.8 km/h. */

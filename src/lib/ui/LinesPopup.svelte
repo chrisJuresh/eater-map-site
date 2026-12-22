@@ -6,7 +6,8 @@
    *  Two shapes. With room to spare it is a pane beside its root, riding the map.
    *  On a phone (`docked`) it is one scrolling strip above the details sheet: a
    *  pane that size always covered dots you might be reaching for. */
-  import { POPUP_EDGE_PAD, POPUP_GAP, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, clamp } from '../constants.js';
+  import { fade } from 'svelte/transition';
+  import { POPUP_EDGE_PAD, POPUP_FADE_MS, POPUP_GAP, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, clamp } from '../constants.js';
   import { lineColorOnDark } from '../theme.js';
   import StationGlyph from './StationGlyph.svelte';
 
@@ -15,6 +16,9 @@
   const docked = $derived(forced ?? app.mobileLayout);
   const popup = $derived(docked && !app.stationsDocked ? null : app.activeLines);
   const gapX = $derived(popup?.gapX ?? POPUP_GAP);
+  // A new root is a new pane: the old one fades where it stood and the next fades
+  // in at its own place, so nothing is ever seen to jump.
+  const rootKey = $derived(popup ? `${popup.lng},${popup.lat}` : '');
 
   let el = $state(null);
   let nudge = $state({ x: 0, y: 0 });
@@ -45,6 +49,7 @@
       fitted = '';
       return;
     }
+    if (el.dataset.root !== rootKey) return; // still the outgoing pane: measure the new one
     if (fitted === fitKey) return; // riding: hold the fit already taken
     fitted = fitKey;
     if (measured.key !== sizeKey) {
@@ -84,7 +89,7 @@
 
 {#if popup && docked}
   <!-- Keyed on the root, so a new place starts from its nearest station again. -->
-  {#key `${popup.lng},${popup.lat}`}
+  {#key rootKey}
     <div
       class="lines-dock"
       role="group"
@@ -96,23 +101,27 @@
     </div>
   {/key}
 {:else if popup}
-  <div
-    class="lines-popup"
-    bind:this={el}
-    style={`${popup.flipX ? `right: ${popup.w - popup.x}px;` : `left: ${popup.x}px;`} ${popup.flipY ? `bottom: ${popup.h - popup.y}px;` : `top: ${popup.y}px;`} transform: translate(${(popup.flipX ? -gapX : gapX) + nudge.x}px, ${(popup.flipY ? -POPUP_GAP : POPUP_GAP) + nudge.y}px);`}
-    aria-hidden="true"
-  >
-    {#if popup.title}
-      <span class="root">
-        <!-- The same glyph as the control that silences the pane, so the button
-             and what it hides are visibly the same thing. Grey with the caption:
-             it labels the column of times, it does not announce itself. -->
-        <StationGlyph size={13} />
-        <span class="root-name">{popup.title}</span>
-      </span>
-    {/if}
-    {@render stationList(popup.stations)}
-  </div>
+  {#key rootKey}
+    <div
+      class="lines-popup"
+      data-root={rootKey}
+      transition:fade|global={{ duration: POPUP_FADE_MS }}
+      bind:this={el}
+      style={`${popup.flipX ? `right: ${popup.w - popup.x}px;` : `left: ${popup.x}px;`} ${popup.flipY ? `bottom: ${popup.h - popup.y}px;` : `top: ${popup.y}px;`} transform: translate(${(popup.flipX ? -gapX : gapX) + nudge.x}px, ${(popup.flipY ? -POPUP_GAP : POPUP_GAP) + nudge.y}px);`}
+      aria-hidden="true"
+    >
+      {#if popup.title}
+        <span class="root">
+          <!-- The same glyph as the control that silences the pane, so the button
+               and what it hides are visibly the same thing. Grey with the caption:
+               it labels the column of times, it does not announce itself. -->
+          <StationGlyph size={13} />
+          <span class="root-name">{popup.title}</span>
+        </span>
+      {/if}
+      {@render stationList(popup.stations)}
+    </div>
+  {/key}
 {/if}
 
 <style>
