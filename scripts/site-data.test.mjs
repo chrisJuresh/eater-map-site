@@ -14,6 +14,14 @@ describe('splitRestaurant', () => {
     // One website and no list of them: the single one has to survive.
     expect(details).toEqual({ descriptions: [{ text: 'Good' }], phones: ['1'], websiteUrl: 'https://a.test' });
   });
+
+  it('keeps the rating for the lists, and what Google says for the details', () => {
+    const google = { rating: 4.6, ratings: 765, kind: 'Indian', price: '$$', text: 'Long-running' };
+    const { place, details } = splitRestaurant({ id: 'a', google });
+    expect(place.google).toEqual({ rating: 4.6, ratings: 765, kind: 'Indian', price: '$$' });
+    expect({ ...place, ...details }).toEqual({ id: 'a', google });
+    expect(splitRestaurant({ id: 'b', google: { text: 'Only words' } }).place).toEqual({ id: 'b' });
+  });
 });
 
 describe('railTiles', () => {

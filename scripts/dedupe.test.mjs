@@ -47,3 +47,15 @@ it('merges a themed listing into its restaurant, and keeps every id reachable', 
 it('leaves an ordinary dash in a name alone', () => {
   expect(dedupe([entry('a', "Elliot's — Hackney")])[0].name).toBe("Elliot's — Hackney");
 });
+
+it('merges names that differ only in their spaces, when they are in the same place', () => {
+  const merged = dedupe([
+    entry('a', 'Ducksoup'),
+    entry('b', 'Duck Soup'),
+    entry('c', 'Zamzam', 51.6, { address: '250 Seven Sisters Rd, London N4 3GG, UK' }),
+    entry('d', 'Zam Zam', 51.4, { address: '731 Bath Rd, Hounslow TW5 9TY, UK' })
+  ]);
+  expect(merged.map((r) => r.name).sort()).toEqual(['Ducksoup', 'Zam Zam', 'Zamzam']);
+  const ducksoup = merged.find((r) => r.name === 'Ducksoup');
+  expect([ducksoup.id, ...ducksoup.aliases].sort()).toEqual(['a', 'b']);
+});

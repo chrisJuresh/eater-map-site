@@ -23,19 +23,19 @@ it('keeps the stations of what was pressed while the cursor passes over a line',
   expect(app.activeLines.title).toBe('dot');
 });
 
-it('keeps the selected restaurant on the map, but not among the matches, when a price excludes it', () => {
+it('keeps the selected restaurant on the map, but not among the matches, when the Eater 38 excludes it', () => {
   const app = new AppState();
-  const cheap = { id: 'a', priceRange: '$', searchText: 'cafe', nameText: 'cafe', guideText: '' };
-  const dear = { id: 'b', priceRange: '$$$$', searchText: 'cafe royal', nameText: 'cafe royal', guideText: '' };
-  app.setRestaurants([cheap, dear], null);
-  app.select(dear);
-  app.priceFilter = '$';
+  const listed = { id: 'a', priceRange: '$', searchText: 'cafe', nameText: 'cafe', guideText: '' };
+  const other = { id: 'b', searchText: 'cafe royal', nameText: 'cafe royal', guideText: '' };
+  app.setRestaurants([listed, other], null);
+  app.select(other);
+  app.eater38 = true;
   app.query = 'cafe';
-  expect(app.filtered).toEqual([cheap, dear]);
-  expect(app.searchResults).toEqual([cheap]);
+  expect(app.filtered).toEqual([listed, other]);
+  expect(app.searchResults).toEqual([listed]);
   expect(app.matchCount).toBe(1);
   app.closeDetails();
-  expect(app.filtered).toEqual([cheap]);
+  expect(app.filtered).toEqual([listed]);
 });
 
 it('keeps the selected restaurant in its place when it closes while you look at it', () => {

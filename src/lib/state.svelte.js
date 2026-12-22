@@ -3,7 +3,8 @@
 
 import { SEARCH_LIMIT, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, STATION_DOCK_MIN_BAND } from './constants.js';
 import { closedRank, filterRestaurants, rankSearchResults } from './data.js';
-import { openingStatus } from './opening.js';
+import { journeyMinutes } from './journey.js';
+import { openingStatus, serviceHour } from './opening.js';
 import { isDark } from './theme.js';
 
 export class AppState {
@@ -12,6 +13,8 @@ export class AppState {
   restaurants = $state.raw([]);
   byId = new Map();
   stats = $state(null);
+  /** The rail graph journeys are worked out on; null until it lands. */
+  network = $state.raw(null);
   loading = $state(true);
   /** The descriptions and links are in. They follow the dots, onto the same objects. */
   detailed = $state(false);
@@ -25,7 +28,8 @@ export class AppState {
    *  back to the field brings the list out again. */
   resultsHidden = $state(false);
   findingPlace = $state(false);
-  priceFilter = $state('all');
+  /** Show only the Eater 38, with bigger dots. */
+  eater38 = $state(false);
   selected = $state.raw(null);
   /** Phone only: the details sheet is open to its full height. */
   sheetExpanded = $state(false);
@@ -81,6 +85,8 @@ export class AppState {
   topbarBottom = $state(0);
   searchPanelBottom = $state(0);
   detailsSheetTop = $state(0);
+  /** The same edge as it is this frame: dragged up, open in full, or on its way back. */
+  sheetTopNow = $state(0);
   /** Corner taken by the zoom/locate column: its left and bottom edges. */
   zoomControls = $state.raw({ left: Infinity, bottom: 0 });
   /** Below the 820px breakpoint the chrome floats OVER the map. */
@@ -96,17 +102,31 @@ export class AppState {
     const [lat, lon] = this.originKey.split(',').map(Number);
     return { lat, lon };
   });
+  // Trains keep to the hour and the kind of day, so journeys are worked out again
+  // when one of those changes, not at every tick of the clock.
+  #serviceKey = $derived.by(() => {
+    const { hour, dayType } = serviceHour(this.now);
+    return `${hour},${dayType}`;
+  });
+  /** Restaurant → minutes to get there from where you are, by foot, rail and bus. */
+  #journeys = $derived.by(() => {
+    if (!this.origin) return null;
+    const [hour, dayType] = this.#serviceKey.split(',').map(Number);
+    return journeyMinutes(this.network, this.origin, this.restaurants, { hour, dayType });
+  });
   /** Restaurant → its opening status for the time and place in question. */
   statuses = $derived.by(() => {
-    const moment = { now: this.now, at: this.when === 'later' ? this.plannedAt : null, from: this.origin };
-    const statuses = new Map(this.restaurants.map((r) => [r, openingStatus(r, moment)]));
+    const at = this.when === 'later' ? this.plannedAt : null;
+    const statuses = new Map(
+      this.restaurants.map((r, i) => [r, openingStatus(r, { now: this.now, at, journey: this.#journeys?.[i] })])
+    );
     if (this.when !== 'any') return statuses;
     for (const [r, status] of statuses) if (status.faded && status.state !== 'gone' && status.state !== 'paused') statuses.set(r, { ...status, faded: false });
     return statuses;
   });
   matching = $derived.by(() => {
     this.detailed; // more to search in
-    return filterRestaurants(this.restaurants, this.searchText, this.priceFilter);
+    return filterRestaurants(this.restaurants, this.searchText, this.eater38);
   });
   /** …less the closed ones, when those are hidden. */
   #found = $derived(this.hideClosed ? this.matching.filter((r) => !this.statuses.get(r)?.faded) : this.matching);
@@ -159,6 +179,8 @@ export class AppState {
       (!this.detailsSheetTop ||
         this.detailsSheetTop - this.mapBandTop - STATION_DOCK_HEIGHT - STATION_DOCK_GAP >= STATION_DOCK_MIN_BAND)
   );
+  /** The sheet has risen from rest far enough to reach the stations strip. */
+  sheetOverStrip = $derived(this.sheetTopNow > 0 && this.sheetTopNow < this.detailsSheetTop - STATION_DOCK_GAP);
   mapBandBottom = $derived.by(() => {
     if (!this.mobileLayout || !this.detailsSheetTop) return 0;
     return this.detailsSheetTop - (this.stationsDocked ? STATION_DOCK_HEIGHT + STATION_DOCK_GAP : 0);

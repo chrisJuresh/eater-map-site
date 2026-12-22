@@ -35,14 +35,16 @@ src/
     state.svelte.js       AppState (runes class): data, filters, selection,
                           offline/install state, popups, in-view list
     data.js               load/annotate/filter restaurants (pure, tested)
-    opening.js            Will it be open when you get there? Hours, travel time,
-                          closures and the words for them (pure, tested)
+    opening.js            Will it be open when you get there? Hours, closures and
+                          the words for them (pure, tested)
+    journey.js            How long it takes to get there: a search of London's rail
+                          graph, on the device, for every restaurant at once (tested)
     theme.js              Reads that choice for the canvas and the map; lightens
                           rail colours for a dark ground
     links.js              Google Maps / Citymapper (Android intent) / share URLs
     geocode.js            Nominatim URL builder + fetch (GB, London-biased)
     urlState.js           ?r=<id> + #zoom/lat/lon parse/serialize
-    stations.js           /stations.json (lazy, once) + the pure walk maths:
+    stations.js           stations.json (lazy, once) + the pure walk maths:
                           which stations are within N minutes of a point
     map/
       style.js            Basemap styles: offline pmtiles (gb + detail) and
@@ -71,14 +73,14 @@ src/
                             with a button; the only place a failure is reported
       ZoomControls.svelte   +/− capsule, locate (arrow, blue while tracking), the
                             stations switch and the light/dark switch
-      PriceFilter.svelte    Segmented All/$/$$/$$$/$$$$
+      ListToggle.svelte     Star button: everything, or only the Eater 38; its name
+                            slides out while it is on
       OpenFilter.svelte     "Open now" pill and menu: now / later / any time, and
                             whether closed places are faded or hidden
       StatusIcon.svelte     The icon in lists: clock (closes too soon), moon (closed at
                             this hour), amber ! (for now), cross (for good)
       LinesPopup.svelte     Stations within a walk of the popup's root, each
                             with the lines that serve it
-      RoadmapMenu.svelte    Planned-features menu (bottom right)
       MapCredit.svelte      Protomaps / OpenStreetMap credit: opens for 5s, then folds to an info button
       Sidebar.svelte        Desktop: details OR in-view list; mobile: details
                             bottom sheet
@@ -98,6 +100,11 @@ src/
   ring, shadow and price label follow its radius: there are no detail tiers, since
   a tier is a step every dot on the map takes at once, mid-pinch. Restaurants at
   one address are drawn slightly apart, by an offset that scales with the dot.
+- **The Eater 38 on their own** (`app.eater38`): the only list that can be picked out,
+  so its button is only a star until it is on. It is
+  told apart by having a price, which no other guide gives. While it is on the dots
+  follow `LIST_RADIUS_STOPS`, big enough to find from across the city. Only the 38 change size
+  (`radiusOf`), or switching back would flash thousands of big dots.
 - **Nothing snaps**: anything about a dot that differs from rest (pushed aside by a
   fan, grown by selection) lives in `MarkerRenderer.motion` and
   springs to its target. Change the target and let it travel; do not write a
@@ -109,7 +116,7 @@ src/
   layer. A new style arrives without it, hence `attach()` on every `style.load`.
 - **Closed restaurants**: the question is "will it be open when I get there, with
   time to eat?", answered by `openingStatus` for the arrival time (now plus the
-  quicker of walking and public transport, by distance alone so it works offline).
+  journey, below).
   A dot is louder the surer you are to eat there (`lookOf` and `LOOKS` in
   `markers.js`): open is solid; hours unknown, or `mayHaveClosed`, is fainter with a
   grey `?`; closing before you could eat is as faint, with a grey clock (it may be open
@@ -120,6 +127,18 @@ src/
   and cut out beneath it (`prepareGroup`'s `above`), or a cross would show through a
   see-through open dot and seem to be about it. All stay tappable (an open dot wins a
   tie) because the data can be wrong. Counts leave out the closed ones, not the unknown.
+- **Journey times** (`journey.js`): the quickest of walking, a bus, and rail with
+  either of those at each end. Never driving. One search of `static/journeys.json` from
+  where you are gives every station, then every restaurant is the best station near
+  it; it is worked out again when you move 100 m or the hour changes, not at every
+  tick. It runs on the device so it works offline, covers all the restaurants at
+  once, and sends your position to nobody. `data-pipeline/scripts/build-journeys.mjs`
+  makes the file from TfL's open data. It knows how often trains run by the hour and
+  the kind of day, but not today's delays. Checked against TfL's journey planner on
+  159 trips across London at four times of the week: the `BUS_`, `RAIL_` and
+  `JOURNEY_` constants were fitted to half, and on the other half it is typically
+  4 minutes out (86% within 10) and 2 minutes cautious on average. The guess from
+  distance alone it replaced was typically 10 out, and 9 too quick on average. Outside London it is a guess from the distance.
 - **Status data**: `data/place-status.json`, from the private data repo, holds
   closures, renames and hours by Eater entry id; `scripts/dedupe.mjs` joins it on
   through `scripts/place-status.mjs`. Listed under every id of a merged restaurant, it survives a
@@ -127,12 +146,21 @@ src/
   `data-pipeline/scripts/refresh-status.mjs`, which re-checks a few places a day
   against Google. That script must never cost money: read its header before
   touching its caps or its field mask.
+- **What Google Maps says** (rating, kind of food, price, one line of description)
+  comes back with the same calls and sits under `google` in the same record, so it
+  fills in as places are checked. The description is credited to Google Maps. `priceTier` in
+  `data.js` is Eater's price or else Google's, and is what the list, the panel
+  and search use; the dots, the Eater 38 switch and the list's order use `priceRange`,
+  which must stay Eater's own, because having one is what marks the 38.
 - **Rail overlay**: grey base of every track; National Rail (operator brand
   colours, taken slightly toward grey and white) below TfL lines (their own
   colours), each group over a white casing so crossings are cased off; stations
-  fade in from z10, as white squares because a circle here is somewhere to eat; basemap place labels render ABOVE the lines. Every rail line
-  layer (lines, casings, base) is at `RAIL_OPACITY` (0.7) of its own opacity, so
-  the map shows through the network — but no line shows through another, because
+  fade in from z10, as white squares because a circle here is somewhere to eat; basemap place labels render ABOVE the lines. Lines are
+  nearly solid zoomed out, where one is a pixel or two and needs all its colour, and let
+  the map show through close up, down to `RAIL_OPACITY` (0.7) from z15
+  (`RAIL_OPACITY_STOPS`). National Rail is thinner than TfL at every zoom, or the
+  suburban lines are most of the ink on a zoomed-out London. No line
+  shows through another, because
   lines sharing a physical track are drawn side by side instead of on top of each
   other. `data-pipeline/scripts/rail-stack.mjs` splits
   the geometry at build time: a stretch carried by N lines becomes N features,
@@ -140,7 +168,7 @@ src/
   counted in band widths out from the track centre, so two lines take half the
   width each and four a quarter, and the N bands together fill exactly the stroke
   one line alone would have had. `style.js` turns those into a width and offset
-  off the zoom width curve, with a `MIN_BAND` floor of 1.25px: zoomed out the
+  off the zoom width curve, with a `MIN_BAND` floor of 1.25px (less below z10): zoomed out the
   whole stroke is only a pixel or two, and a quarter of that is a smear no colour
   can be read from, so under the floor the stack widens rather than each band
   thinning. A line running alone is never floored and keeps its tuned width.
@@ -150,13 +178,24 @@ src/
   counter-clockwise if it closed into a ring. Without that last step a corridor's
   up and down tracks, which OSM digitises in their own directions of travel, put
   each colour on opposite sides; zoomed out they land in the same pixel and the
-  colour drawn second covers the first outright. The grey base keeps its zoom fade
-  (10→0.32, 16→0.5, times `RAIL_OPACITY`); it is the underlay of every track, not a line. `/tune` still
+  colour drawn second covers the first outright. The grey base is faint (`RAIL_BASE_OPACITY_STOPS`): it is the underlay of every track, not a line. `/tune` still
   puts a slider over rail opacity for eyeballing (`pnpm dev`, open `/tune`); at
-  100% it shows what ships (0.7), and it can go up to fully opaque. It is DEV ONLY — `prerender =
+  100% it shows what ships, and it can go up to fully opaque. It is DEV ONLY — `prerender =
   false` keeps it out of the built site and the page is behind
   `import.meta.env.DEV`, so the deployment has no /tune to serve; nothing found
   there is live until the number is written into `style.js`.
+- **Land and water** (`withNature` in `style.js`): what you find your bearings by, so it
+  has to hold at every zoom and in both themes. These layers replace Protomaps' own greens,
+  rivers and railway, which were faint, faded out between z7 and z11, and left out
+  gardens (Kew), recreation grounds, canals and shorelines. Greens come in three strengths:
+  parks and woods, then grass, then whole national parks, palest so they do not swallow the
+  towns inside them. Parks are deeper from far off. Water has a darker shoreline, which keeps the Thames in one
+  piece when it is a pixel wide. Built-up land has a tint until z12.5, when streets take
+  over. Parks and rivers are named in words only, since an icon would read as one more place
+  to eat; `PARK_NAME_ZOOM` decides which names win the room. London's buried rivers (the
+  Fleet, the Tyburn) are left out by name, as the tiles do not mark them. The coloured rail
+  data ends at the M25 (`RAIL_BOX`), so beyond it the basemap's own tracks are drawn, from z11. A test holds
+  water, shoreline and parks a set distance apart in colour.
 - **Basemaps**: offline = bundled pmtiles (GB coarse ≤z9 + detail ≥z9, background
   layer removed so undownloaded voids show the CSS "offline" watermark),
   bounded to GB with a viewport-fit min zoom; online = Protomaps API (key is
@@ -201,7 +240,7 @@ src/
   holds the reach at 9 minutes minimum, so a station underfoot never hides one
   a few minutes on. The suburbs still get a list rather than a single row. What is UNDER the tap only decides
   whether the popup opens, never what it lists — a 20-minute walk reaches past
-  the viewport, so the stations come from `/stations.json` (all of them, off
+  the viewport, so the stations come from `static/stations.json` (all of them, off
   screen included), not from `queryRenderedFeatures`. A restaurant and a line can
   share a point, and selecting one must not hide the other. The popup is anchored
   to the root's lng/lat (re-projected on every `move`) so it travels with the map
@@ -305,7 +344,7 @@ src/
   distinct venue; the sheet shows a picker when a dot has more than one.
 - **Map chrome scale**: every floating control uses the `--control-*` tokens in
   `app.css` — `--control-h` (48px: search field, offline chip),
-  `--control-h-sm` (44px, the iOS minimum target: zoom, price filter, roadmap)
+  `--control-h-sm` (44px, the iOS minimum target: zoom, opening filter)
   and one label style (`--control-font` 15px / `--control-weight` 590). Heights
   are set on the element (never derived from padding) so a row stays flush
   whatever it holds, and neighbours (zoom top, results dropdown, attribution)
@@ -324,7 +363,11 @@ src/
   (0.6) over the heavier `--glass-filter-heavy` blur (which carries a brightness
   lift, so a thin fill does not read grey), plus `--glass-rim-strong` — where the
   desktop panel sits over the page background and stays near-opaque
-  (`--glass-sheet`, 0.93). **Nothing inside the floating sheet may paint an
+  (`--glass-sheet`, 0.93). The docked stations strip is the exception to the blur
+  rule: it stands 8px above that sheet and has to read as the same piece of glass, so
+  it takes the sheet's fill, filter and rim (its corner stays 14px). It also lies over the sheet
+  while that is at rest, because the sheet's upward shadow greyed it, and drops
+  beneath when the sheet rises past it (`app.sheetOverStrip`). **Nothing inside the floating sheet may paint an
   opaque fill**: a fill composites on top of the already-composited glass and
   goes white wherever the map is coloured (a scrim over the sea stayed white
   while the sheet went blue). The descriptions fade is therefore a
@@ -394,6 +437,9 @@ the build where it can. Measure on a slowed-down processor before changing any o
 - **Everything the first view needs is asked for at once**: `scripts/preload.mjs` names the
   page's code and data in the built HTML, and `hooks.client.js` fetches the opening tiles.
   `details.json` is deliberately not preloaded: it held up the code.
+- **The map's code is loaded on its own** (`loadMap` in `+page.svelte`), after the first
+  frame: MapLibre is most of the app, and the search bar waited for it. Nothing the page
+  imports directly may import `maplibre-gl`, or it all comes back into one file.
 - **The map opens on the home view** (`bounds`), not on another view first, whose tiles
   would be wasted.
 - **Background work waits for the map** (`whenMapSettled`): registering the worker, and the

@@ -1,5 +1,5 @@
 <script>
-  /** "Open when?": a pill beside the price filter, and the menu it opens. */
+  /** "Open when?": a pill at the bottom left of the map, and the menu it opens. */
   import { laterTime, londonInput, londonTime, whenText } from '../opening.js';
 
   let { app } = $props();
@@ -98,7 +98,8 @@
         {:else if app.when === 'later'}
           Places that are closed then are {shown}.
         {:else if app.origin}
-          Places that will be closed by the time you get there are {shown}.
+          Places that will be closed by the time you get there, on foot or by public transport, are {shown}.
+          Journey times powered by <a href="https://tfl.gov.uk/info-for/open-data-users/" target="_blank" rel="noreferrer">TfL Open Data</a>.
         {:else}
           Closed places are {shown}. Turn on location to allow for your journey too.
         {/if}
@@ -159,7 +160,7 @@
     animation: pop-in 180ms var(--ease-out);
   }
 
-  /* The same segmented control as the price filter, inset in the menu. */
+  /* iOS segmented control: a track holding a white "thumb" capsule. */
   .segments {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -249,20 +250,14 @@
     transform: translateX(20px);
   }
 
+  .menu a {
+    color: inherit;
+  }
+
   .menu p {
     margin: 2px 0 0;
     color: var(--label-secondary);
     font-size: 13px;
     line-height: 1.35;
-  }
-
-  /* A narrow map beside the list (a phone on its side, a small tablet): open towards
-     the middle, or the menu runs off the map's edge. */
-  @media (min-width: 821px) and (max-width: 1140px) {
-    .menu {
-      left: auto;
-      right: 0;
-      transform-origin: calc(100% - 60px) 100%;
-    }
   }
 </style>

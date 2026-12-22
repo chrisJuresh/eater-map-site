@@ -6,23 +6,38 @@
   import { whenMapSettled } from '$lib/settled.js';
   import { geocodePlace, isArea } from '$lib/geocode.js';
   import { buildAppUrl, parseUrlState, serializeView } from '$lib/urlState.js';
+  import { loadNetwork } from '$lib/journey.js';
   import { AppState } from '$lib/state.svelte.js';
   import { watchTheme } from '$lib/theme.js';
-  import MapView from '$lib/map/MapView.svelte';
   import TopBar from '$lib/ui/TopBar.svelte';
   import SearchResults from '$lib/ui/SearchResults.svelte';
   import ZoomControls from '$lib/ui/ZoomControls.svelte';
   import OpenFilter from '$lib/ui/OpenFilter.svelte';
-  import PriceFilter from '$lib/ui/PriceFilter.svelte';
+  import ListToggle from '$lib/ui/ListToggle.svelte';
   import Notice from '$lib/ui/Notice.svelte';
   import MapCredit from '$lib/ui/MapCredit.svelte';
   import LinesPopup from '$lib/ui/LinesPopup.svelte';
-  import RoadmapMenu from '$lib/ui/RoadmapMenu.svelte';
   import Sidebar from '$lib/ui/Sidebar.svelte';
   import InstallHelp from '$lib/ui/InstallHelp.svelte';
 
   const app = new AppState();
-  let mapView;
+  // The map's code is most of the app. It comes once the search bar and buttons are on the
+  // screen, or they would wait for it (the page asks for the file early: preload.mjs).
+  let MapView = $state.raw(null);
+  let mapView = $state.raw();
+  let mapCode = null;
+  const loadMap = () =>
+    (mapCode ??= (async () => {
+      await new Promise((resolve) => {
+        requestAnimationFrame(() => setTimeout(resolve));
+        setTimeout(resolve, 200); // no frames are drawn in a tab opened in the background
+      });
+      MapView = (await import('$lib/map/MapView.svelte')).default;
+      await settled();
+    })().catch((error) => {
+      mapCode = null; // so that trying again does
+      throw error;
+    }));
   let topBar;
 
   // Deep link (?r=<id> and #zoom/lat/lon) — parsed before the map is created so a
@@ -137,11 +152,16 @@
     app.loading = true;
     app.loadError = '';
     try {
+      const map = loadMap();
+      map.catch(() => {}); // dealt with below
       const { restaurants, stats } = await loadPlaces();
       app.setRestaurants(restaurants, stats);
+      await map;
       mapView?.applyFallbackHomeView();
       app.loading = false;
-      await fillIn(); // not before: it is a big file, and would hold the dots up
+      // Not before: these would hold the dots up.
+      loadNetwork().then((network) => (app.network = network));
+      await fillIn();
       if (pendingRestaurantId) {
         const restaurant = app.byId.get(pendingRestaurantId);
         pendingRestaurantId = null;
@@ -359,7 +379,7 @@
     class:offline={!app.online}
     style={`--topbar-height: ${app.topbarHeight}px; --mobile-search-visible-results: ${MOBILE_SEARCH_VISIBLE_RESULTS};`}
   >
-    <MapView bind:this={mapView} {app} initialView={urlState.view} {onViewChange} {onUserMove} />
+    {#if MapView}<MapView bind:this={mapView} {app} initialView={urlState.view} {onViewChange} {onUserMove} />{/if}
 
     {#if app.loading}
       <div class="state-pill" role="status"><span class="spinner" aria-hidden="true"></span>Loading restaurants</div>
@@ -375,10 +395,9 @@
     <SearchResults {app} onSelect={selectFromSearch} onGoToPlace={() => goToPlace()} onShowAll={showAllOnMap} />
     <ZoomControls {app} onZoom={(d) => mapView?.zoomBy(d)} onLocate={() => mapView?.locate({ restart: true })} />
     <div class="filters">
-      <PriceFilter {app} />
       <OpenFilter {app} />
+      <ListToggle {app} onMap={(r) => mapView?.isOnMap(r) ?? true} onShowAll={showAllOnMap} />
     </div>
-    <RoadmapMenu {app} />
     <LinesPopup {app} />
 
     <MapCredit {app} />
@@ -507,7 +526,7 @@
     bottom: max(12px, env(safe-area-inset-bottom));
     z-index: 11;
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     gap: 8px;
     pointer-events: none;
   }
@@ -519,12 +538,6 @@
 
     .map {
       height: 100dvh;
-    }
-
-    /* No room for a row of both: the opening filter goes above. */
-    .filters {
-      flex-direction: column-reverse;
-      align-items: flex-start;
     }
   }
 </style>

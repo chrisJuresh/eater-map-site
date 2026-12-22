@@ -113,10 +113,24 @@ export const BOTTOM_CONTROLS = 60;
 export const LAST_ENTRY_MINUTES = 30;
 /** Arriving this long before it opens is near enough to count as open. */
 export const EARLY_ENTRY_MINUTES = 15;
-/** Public transport, door to door, from the distance alone: getting to a platform
- *  and waiting, then ~17 km/h. 5 km comes to 28 minutes and 10 km to 45. */
-export const TRANSIT_BASE_MINUTES = 10;
-export const TRANSIT_MINUTES_PER_KM = 3.5;
+/** By bus from the distance alone (journey.js): walking to one and waiting, then
+ *  minutes per straight-line km. */
+export const BUS_BASE_MINUTES = 12;
+export const BUS_MINUTES_PER_KM = 5.5;
+/** By rail, on top of the ride and the wait: street to platform, platform to
+ *  platform, and platform to street. No wait is longer than the last of these,
+ *  because for a train that rare you would look it up first. */
+export const RAIL_BOARD_MINUTES = 2;
+export const RAIL_CHANGE_MINUTES = 6;
+export const RAIL_EXIT_MINUTES = 4;
+export const RAIL_WAIT_MAX_MINUTES = 18;
+/** Real streets against the straight line, over a whole journey: more than
+ *  WALK_ROUTE_FACTOR, which is for a short walk to a station. */
+export const JOURNEY_ROUTE_FACTOR = 1.5;
+/** Outside London, where there is no rail graph: getting going, then minutes per
+ *  straight-line km by whatever public transport there is. */
+export const ROUGH_BASE_MINUTES = 10;
+export const ROUGH_MINUTES_PER_KM = 3.5;
 /** Further away than this and you are planning, not setting off: use the time now. */
 export const TRAVEL_IGNORE_MINUTES = 120;
 
@@ -143,6 +157,12 @@ export const MARKER_RADIUS_STOPS = [
   [11, 3.6],
   [13, 6.4],
   [15, 10]
+];
+/** The same for the Eater 38 shown on their own: so few that they can be big enough to
+ *  find from across the city. Never bigger than a fanned dot, which they become. */
+export const LIST_RADIUS_STOPS = [
+  [11, 9],
+  [15, 11]
 ];
 export const SELECTED_MARKER_RADIUS = 14;
 /** How far the selected dot's rings reach beyond its radius: its white one, then a
@@ -186,18 +206,6 @@ export const FAN_FADE_RATE = 16;
 /** Room kept between an open fan and whatever chrome is around it. */
 export const FAN_EDGE_PAD = 12;
 
-export const PRICES = ['all', '$', '$$', '$$$', '$$$$'];
-
-export const ROADMAP_ITEMS = [
-  'Add rating information',
-  'Add Google Maps cuisine categories',
-  'Add Google Maps descriptions',
-  'Validate existing data against Google Maps',
-  'Use Google Maps price ranges',
-  'Add other countries',
-  'Expand to a larger database'
-];
-
 /** Marker fill by price tier. In dark, the near-black tier turns near-white and the
  *  others are a shade lighter, so all of them stand off the land. */
 export function markerColor(priceRange, dark = false) {
@@ -225,9 +233,8 @@ export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
-/** Dot radius at a zoom: straight lines between MARKER_RADIUS_STOPS. */
-export function markerRadius(zoom) {
-  const stops = MARKER_RADIUS_STOPS;
+/** Dot radius at a zoom: straight lines between the stops. */
+export function markerRadius(zoom, stops = MARKER_RADIUS_STOPS) {
   if (zoom <= stops[0][0]) return stops[0][1];
   for (let i = 1; i < stops.length; i++) {
     const [z0, r0] = stops[i - 1];

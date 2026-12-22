@@ -15,19 +15,25 @@ export function markerOffset(index, count) {
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
 }
 
+/** Eater's price, which it gives for 38 places, or else Google's. For showing and
+ *  searching only: `priceRange` is what marks the Eater 38, and must stay Eater's. */
+export const priceTier = (restaurant) => restaurant.priceRange || restaurant.google?.price || '';
+
 /** The search text, from whatever of a restaurant has loaded so far. */
 function searchFields(item) {
   // Deduped records carry descriptions[]/sources[]; fall back to single fields.
   const descriptionTexts = item.descriptions?.length ? item.descriptions.map((d) => d.text) : [item.description];
   const sourceTitles = item.sources?.length ? item.sources.map((s) => s.pageTitle) : [item.pageTitle];
+  // Guides spell a name differently ("Duck Soup", "Ducksoup"), and either must find it.
+  const sourceNames = item.sources?.map((s) => s.name) ?? [];
   return {
-    searchText: [item.name, item.nowCalled, item.address, item.priceRange, item.openFor, item.bestFor, ...descriptionTexts, ...sourceTitles]
+    searchText: [item.name, item.nowCalled, item.address, priceTier(item), item.openFor, item.bestFor, item.google?.kind, item.google?.text, ...descriptionTexts, ...sourceTitles, ...sourceNames]
       .filter(Boolean)
       .join(' ')
       .toLowerCase(),
     // Ranking only: which part of searchText a query hit.
     nameText: [item.name, item.nowCalled].filter(Boolean).join(' ').toLowerCase(),
-    guideText: sourceTitles.filter(Boolean).join(' ').toLowerCase()
+    guideText: [...sourceTitles, item.google?.kind].filter(Boolean).join(' ').toLowerCase()
   };
 }
 
@@ -55,10 +61,17 @@ export function annotateRestaurants(items) {
   });
 }
 
-/** The text+price filter used by search, markers, and the in-view list. */
-export function filterRestaurants(restaurants, searchText, priceFilter) {
+/** One of "The 38 Best London Restaurants". No other Eater guide gives a price, so
+ *  having one is what tells them apart. */
+export function inEater38(restaurant) {
+  return Boolean(restaurant?.priceRange);
+}
+
+/** The filter used by search, markers, and the in-view list: the text, and whether
+ *  to keep to the Eater 38. */
+export function filterRestaurants(restaurants, searchText, eater38 = false) {
   return restaurants.filter((restaurant) => {
-    if (priceFilter !== 'all' && restaurant.priceRange !== priceFilter) return false;
+    if (eater38 && !inEater38(restaurant)) return false;
     if (!searchText) return true;
     return restaurant.searchText.includes(searchText);
   });
@@ -67,7 +80,7 @@ export function filterRestaurants(restaurants, searchText, priceFilter) {
 /**
  * Order matches for the capped search dropdown: name hits, then restaurants
  * from a guide whose title matches ("chinese" → every restaurant in a Chinese
- * guide), then hits elsewhere in the text. Within each tier closed restaurants
+ * guide) or that Google calls that kind of place, then hits elsewhere in the text. Within each tier closed restaurants
  * come last, and only within it: a restaurant searched for by name must turn up
  * however closed it is. Otherwise stable.
  *

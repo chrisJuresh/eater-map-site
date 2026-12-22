@@ -7,7 +7,7 @@ const site = adapter({
 
 // What the app's data is made from, not what it loads (that is src/lib/generated), so the
 // offline copy leaves them out. They stay published for tabs still open on an older build.
-const SOURCES = /^(data\/|tube-lines\.geojson$|stations\.json$)|\.DS_Store$/;
+const SOURCES = /^(data\/|tube-lines\.geojson$|stations\.json$|journeys\.json$)|\.DS_Store$/;
 
 const config = {
   kit: {

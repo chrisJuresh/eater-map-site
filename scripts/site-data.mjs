@@ -4,7 +4,7 @@
 //   places.json    every restaurant, with what the dots, filters and lists need
 //   details.json   the rest of each one by id: descriptions, guides, links. Seven
 //                  times the size, so it follows once the dots are up
-//   stations.json  static/stations.json as it is
+//   stations.json, journeys.json  static/'s, as they are
 //   rail-*.bin     static/tube-lines.geojson cut into map tiles. As GeoJSON, every phone
 //                  parsed 6 MB and did this cutting itself on every visit. Same
 //                  library and settings as MapLibre uses for GeoJSON, so it draws the same
@@ -34,6 +34,13 @@ export function splitRestaurant(restaurant) {
       if (isEmpty(restaurant[SINGLES[key]])) details[key] = value;
     } else if (DETAIL_FIELDS.includes(key)) details[key] = value;
     else place[key] = value;
+  }
+  // Its rating, kind and price are in the lists; its line of text is only in the details.
+  if (place.google?.text) {
+    details.google = place.google;
+    const { text, ...listed } = place.google;
+    if (Object.keys(listed).length) place.google = listed;
+    else delete place.google;
   }
   return { place, details };
 }
@@ -111,7 +118,7 @@ function main() {
     console.warn(`[site-data] no ${DATA}: the map will have no restaurants. Run \`pnpm build\` once to make it.`);
   }
 
-  write('stations.json', readFileSync('static/stations.json'));
+  for (const name of ['stations.json', 'journeys.json']) write(name, readFileSync(`static/${name}`));
   const packs = railTiles(JSON.parse(readFileSync('static/tube-lines.geojson', 'utf8')));
   for (const [name, tiles] of packs) write(`${name}.bin`, encodePack(tiles));
   console.log(`[site-data] wrote ${OUT}, with the rail network in ${packs.size} packs.`);

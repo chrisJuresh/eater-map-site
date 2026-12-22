@@ -8,7 +8,7 @@
    *  pane that size always covered dots you might be reaching for. */
   import { fade } from 'svelte/transition';
   import { POPUP_EDGE_PAD, POPUP_FADE_MS, POPUP_GAP, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, clamp } from '../constants.js';
-  import { lineColorOnDark } from '../theme.js';
+  import { lineColorOnDark, lineColorOnLight } from '../theme.js';
   import StationGlyph from './StationGlyph.svelte';
 
   let { app, docked: forced = undefined } = $props();
@@ -78,7 +78,7 @@
       <span class="lines">
         {#each station.lines as line}
           <span class="line-chip">
-            <span class="line-swatch" style={`background: ${app.dark ? lineColorOnDark(line.color) : line.color};`}></span>
+            <span class="line-swatch" style={`background: ${(app.dark ? lineColorOnDark : lineColorOnLight)(line.color)};`}></span>
             {line.name}
           </span>
         {/each}
@@ -92,6 +92,7 @@
   {#key rootKey}
     <div
       class="lines-dock"
+      class:on-sheet={app.detailsSheetTop && !app.sheetOverStrip}
       role="group"
       aria-label="Nearby stations"
       style={`height: ${STATION_DOCK_HEIGHT}px; ${app.detailsSheetTop ? `top: ${app.detailsSheetTop - STATION_DOCK_HEIGHT - STATION_DOCK_GAP}px;` : ''}`}
@@ -163,22 +164,25 @@
 
   /* The strip. Chrome rather than map furniture: it takes its own touches (it
      scrolls sideways) and holds still while the map moves behind it. With no sheet
-     to stand on it sits above the bottom controls and the attribution. */
+     to stand on it sits above the bottom controls and the attribution.
+     It is the details sheet's smaller sibling, 8px above it, so it is cut from the
+     same glass: the sheet's fill, filter and rim. Its corner stays the small one
+     by choice: a capsule was tried and turned down. */
   .lines-dock {
     position: absolute;
     left: 12px;
     right: 12px;
-    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) * 2 + 16px);
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) + 12px);
     z-index: 9;
     display: flex;
     align-items: center;
     gap: 14px;
     padding: 0 14px;
     border-radius: var(--r-menu);
-    background: var(--glass);
-    -webkit-backdrop-filter: var(--glass-filter);
-    backdrop-filter: var(--glass-filter);
-    box-shadow: var(--glass-rim), var(--elev-1);
+    background: var(--glass-sheet-float);
+    -webkit-backdrop-filter: var(--glass-filter-heavy);
+    backdrop-filter: var(--glass-filter-heavy);
+    box-shadow: var(--glass-rim-strong), var(--elev-1);
     color: var(--label);
     font-size: 13px;
     font-weight: 500;
@@ -186,6 +190,15 @@
     overscroll-behavior-x: contain;
     scrollbar-width: none;
     touch-action: pan-x;
+  }
+
+  /* The sheet throws its shadow upwards, and from under it the strip came out grey
+     along its lower half. So it lies over the sheet (30) while that is at rest, and
+     casts its own shadow up as well, off the sheet's glass. When the sheet
+     rises as far as the strip, the strip drops beneath (`app.sheetOverStrip`). */
+  .lines-dock.on-sheet {
+    z-index: 31;
+    box-shadow: var(--glass-rim-strong), 0 -6px 20px rgba(0, 0, 0, 0.1);
   }
 
   .lines-dock::-webkit-scrollbar {

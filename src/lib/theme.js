@@ -66,3 +66,18 @@ export function lineColorOnDark(hex) {
   }
   return color;
 }
+
+/** The most luminance a rail line can have and still show on the light map. */
+const LINE_LUMINANCE_LIGHT = 0.6;
+
+/** A rail line's colour on the light map: its own, made deeper only as far as it takes
+ *  to be seen. In practice that is the Circle line's yellow and little else. */
+export function lineColorOnLight(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex ?? '')) return hex;
+  let color = hex;
+  for (let l = 0.7; l > 0.3 && luminance(color) > LINE_LUMINANCE_LIGHT; l -= 0.01) {
+    const deeper = withLightness(hex, l);
+    if (luminance(deeper) < luminance(color)) color = deeper;
+  }
+  return color;
+}
