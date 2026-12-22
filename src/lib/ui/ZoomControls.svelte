@@ -8,6 +8,11 @@
 
   let el = $state(null);
 
+  // On a phone the open sheet and the stations strip rise into this column. A button
+  // they would half cover is put away until there is room for it again.
+  const fits = (button) => !app.mapBandBottom || !el || el.offsetTop + button.top + 44 <= app.mapBandBottom;
+  const roomFor = $derived({ location: fits({ top: 98 }), stations: fits({ top: 152 }), theme: fits({ top: 206 }) });
+
   // Report the corner this column takes, so a fan is not left open under it.
   $effect(() => {
     if (!el) return;
@@ -22,7 +27,7 @@
   });
 </script>
 
-<div class="zoom-controls" aria-label="Zoom controls" bind:this={el}>
+<div class="zoom-controls" role="group" aria-label="Map controls" bind:this={el}>
   <!-- Zoom pair share one glass capsule split by a hairline, as on Apple Maps. -->
   <div class="zoom-pair">
     <button type="button" onclick={() => onZoom(1)} aria-label="Zoom in">
@@ -39,7 +44,9 @@
   </div>
   <button
     class="location-button"
+    class:away={!roomFor.location}
     class:active={Boolean(app.userLocation)}
+    class:locating={app.locationStatus === 'Locating'}
     type="button"
     onclick={onLocate}
     aria-label="Show current location"
@@ -67,6 +74,7 @@
        stays put; the glyph is struck through while it is off. -->
   <button
     class="stations-button"
+    class:away={!roomFor.stations}
     class:off={!app.stationsPopupEnabled}
     type="button"
     onclick={() => (app.stationsPopupEnabled = !app.stationsPopupEnabled)}
@@ -79,6 +87,8 @@
   <!-- Shows what a tap gives you: the moon in light, the sun in dark. -->
   <button
     class="theme-button"
+    class:away={!roomFor.theme}
+    class:beside-pane={Boolean(app.activeLines)}
     type="button"
     onclick={toggleTheme}
     aria-label={app.dark ? 'Switch to light mode' : 'Switch to dark mode'}
@@ -142,6 +152,12 @@
     line-height: 1;
   }
 
+  @media (hover: hover) {
+    .zoom-controls button:hover svg {
+      opacity: 0.6;
+    }
+  }
+
   /* Each single control is its own glass disc, the zoom pair's capsule split. */
   .zoom-controls .location-button,
   .zoom-controls .stations-button,
@@ -153,9 +169,24 @@
     box-shadow: var(--glass-rim), var(--elev-1);
   }
 
+  .zoom-controls .away {
+    opacity: 0;
+    visibility: hidden;
+  }
+
   /* Tracking: the arrow itself goes system blue — the glass stays glass. */
   .zoom-controls .location-button.active {
     color: var(--blue);
+  }
+
+  .zoom-controls .location-button.locating svg {
+    animation: locating 1.1s ease-in-out infinite alternate;
+  }
+
+  @keyframes locating {
+    to {
+      opacity: 0.35;
+    }
   }
 
   /* Off is the quieter state, so it reads as switched off rather than broken:
@@ -179,6 +210,11 @@
 
     .zoom-controls .theme-button {
       grid-area: 3 / 1;
+    }
+
+    /* Out there it would sit on the names of the stations. */
+    .zoom-controls .theme-button.beside-pane {
+      display: none;
     }
   }
 </style>

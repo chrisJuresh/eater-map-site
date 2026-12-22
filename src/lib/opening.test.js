@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clockText, holidayCaveat, londonClock, londonInput, londonTime, openingStatus, statusText, travelMinutes, weekHours, whenText
+  clockText, holidayCaveat, laterTime, londonClock, londonInput, londonTime, openingStatus, statusText, travelMinutes, weekHours, whenText
 } from './opening.js';
 
 // Monday first: shut Monday; lunch and dinner Tue–Thu; late Fri and Sat; Sunday lunch.
@@ -137,5 +137,16 @@ describe('wording', () => {
     expect(holidayCaveat(place, status('2026-12-22T13:00'))).toBe('');
     const known = { ...place, special: { '2026-12-24': [[720, 900]] } };
     expect(holidayCaveat(known, status('2026-12-24T13:00', known))).toBe('');
+  });
+});
+
+describe('laterTime', () => {
+  const later = (text) => londonInput(laterTime(londonTime(text)));
+  it('is dinner tonight, then later tonight, then dinner tomorrow', () => {
+    expect(later('2026-12-22T11:00')).toBe('2026-12-22T19:30');
+    expect(later('2026-12-22T18:30')).toBe('2026-12-22T19:30');
+    expect(later('2026-12-22T19:10')).toBe('2026-12-22T20:00');
+    expect(later('2026-12-22T21:00')).toBe('2026-12-22T21:30');
+    expect(later('2026-12-22T21:20')).toBe('2026-12-23T19:30');
   });
 });

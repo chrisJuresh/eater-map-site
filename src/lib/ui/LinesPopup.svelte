@@ -166,8 +166,8 @@
      to stand on it sits above the bottom controls and the attribution. */
   .lines-dock {
     position: absolute;
-    left: 8px;
-    right: 8px;
+    left: 12px;
+    right: 12px;
     bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) * 2 + 16px);
     z-index: 9;
     display: flex;
@@ -205,6 +205,11 @@
   .lines-dock .station + .station {
     padding-left: 14px;
     border-left: 0.5px solid var(--separator-strong);
+  }
+
+  /* The time sits by its station: there is no column of them to line up here. */
+  .lines-dock .station-name {
+    flex: 0 1 auto;
   }
 
   .lines-dock .lines {

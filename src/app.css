@@ -8,7 +8,8 @@
 
   /* ---- System colours (iOS light appearance) ---- */
   --label: #000000;
-  --label-secondary: rgba(60, 60, 67, 0.6);
+  /* iOS uses 0.6, which over glass on a map is too faint to read outdoors. */
+  --label-secondary: rgba(60, 60, 67, 0.78);
   --label-tertiary: rgba(60, 60, 67, 0.3);
   --separator: rgba(60, 60, 67, 0.14);
   --separator-strong: rgba(60, 60, 67, 0.29);
@@ -18,21 +19,25 @@
   --page: #f2f2f7;
   --blue: #007aff;
   --blue-fill: #007aff; /* under white glyphs */
+  --blue-solid: #0071eb; /* under white words */
   --blue-tint: rgba(0, 122, 255, 0.14);
   --red: #ff3b30;
   --green: #34c759;
   --orange: #ff9500;
-  /* The same three, dark enough to read as text. */
-  --green-text: #1f8a3b;
-  --orange-text: #b25900;
+  /* The same, dark enough to read as text. */
+  --blue-text: #0060c9;
+  --focus: #0060c9;
+  --green-text: #1a7a33;
+  --orange-text: #a35200;
   --red-text: #d70015;
 
   /* ---- Parts of controls ---- */
   --thumb: #ffffff; /* the raised half of a segmented control */
   --grabber: rgba(60, 60, 67, 0.22);
   --scroll-thumb: rgba(60, 60, 67, 0.35);
-  --close-disc: rgba(118, 118, 128, 0.24);
-  --close-disc-hover: rgba(118, 118, 128, 0.38);
+  --disc: rgba(118, 118, 128, 0.2); /* the round close and clear buttons… */
+  --disc-hover: rgba(118, 118, 128, 0.32);
+  --on-disc: rgba(60, 60, 67, 0.85); /* …and the cross on them */
   --swatch-ring: rgba(0, 0, 0, 0.12);
   --panel-solid: #fefefe; /* the desktop panel's composited colour */
   --panel-clear: rgba(254, 254, 254, 0);
@@ -84,6 +89,9 @@
   --control-font: 15px;
   --control-weight: 590; /* SF semibold */
 
+  /* The iOS sheet curve. */
+  --ease-out: cubic-bezier(0.32, 0.72, 0, 1);
+
   /* SF Pro on Apple platforms; a neutral grotesque everywhere else. */
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Helvetica Neue', Inter,
     'Segoe UI', system-ui, sans-serif;
@@ -105,6 +113,9 @@
   --page: #1c1c1e;
   --blue: #5cacff;
   --blue-fill: #0a7aff;
+  --blue-solid: #0070e8;
+  --blue-text: #6cb4ff;
+  --focus: #6cb4ff;
   --blue-tint: rgba(64, 156, 255, 0.2);
   --red: #ff6961;
   --green: #30d158;
@@ -116,8 +127,9 @@
   --thumb: #636366;
   --grabber: rgba(235, 235, 245, 0.3);
   --scroll-thumb: rgba(235, 235, 245, 0.4);
-  --close-disc: rgba(120, 120, 128, 0.5);
-  --close-disc-hover: rgba(120, 120, 128, 0.7);
+  --disc: rgba(120, 120, 128, 0.42);
+  --disc-hover: rgba(120, 120, 128, 0.62);
+  --on-disc: rgba(255, 255, 255, 0.88);
   --swatch-ring: rgba(255, 255, 255, 0.18);
   --panel-solid: #1c1c1e;
   --panel-clear: rgba(28, 28, 30, 0);
@@ -175,8 +187,16 @@ button:active {
 }
 
 :focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* Menus and panels grow out of the control that opened them (set transform-origin). */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -186,6 +206,16 @@ button:active {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* Read out, not shown. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* MapLibre draws its own control corners; the app renders custom chrome. */

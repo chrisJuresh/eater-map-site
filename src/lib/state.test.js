@@ -22,3 +22,28 @@ it('keeps the stations of what was pressed while the cursor passes over a line',
   app.linesPopup = null;
   expect(app.activeLines.title).toBe('dot');
 });
+
+it('keeps the selected restaurant on the map, but not among the matches, when a price excludes it', () => {
+  const app = new AppState();
+  const cheap = { id: 'a', priceRange: '$', searchText: 'cafe', nameText: 'cafe', guideText: '' };
+  const dear = { id: 'b', priceRange: '$$$$', searchText: 'cafe royal', nameText: 'cafe royal', guideText: '' };
+  app.setRestaurants([cheap, dear], null);
+  app.select(dear);
+  app.priceFilter = '$';
+  app.query = 'cafe';
+  expect(app.filtered).toEqual([cheap, dear]);
+  expect(app.searchResults).toEqual([cheap]);
+  expect(app.matchCount).toBe(1);
+  app.closeDetails();
+  expect(app.filtered).toEqual([cheap]);
+});
+
+it('keeps the selected restaurant in its place when it closes while you look at it', () => {
+  const app = new AppState();
+  const [a, b, c] = ['a', 'b', 'c'].map((id) => ({ id, priceRange: '$', searchText: id, nameText: id, guideText: '', closed: id === 'b' ? 'permanent' : undefined }));
+  app.setRestaurants([a, b, c], null);
+  app.hideClosed = true;
+  expect(app.filtered).toEqual([a, c]);
+  app.select(b);
+  expect(app.filtered).toEqual([a, b, c]);
+});
