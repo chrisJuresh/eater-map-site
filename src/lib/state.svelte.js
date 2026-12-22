@@ -79,6 +79,8 @@ export class AppState {
   topbarBottom = $state(0);
   searchPanelBottom = $state(0);
   detailsSheetTop = $state(0);
+  /** The same edge as it is this frame: dragged up, open in full, or on its way back. */
+  sheetTopNow = $state(0);
   /** Corner taken by the zoom/locate column: its left and bottom edges. */
   zoomControls = $state.raw({ left: Infinity, bottom: 0 });
   /** Below the 820px breakpoint the chrome floats OVER the map. */
@@ -154,6 +156,8 @@ export class AppState {
       (!this.detailsSheetTop ||
         this.detailsSheetTop - this.mapBandTop - STATION_DOCK_HEIGHT - STATION_DOCK_GAP >= STATION_DOCK_MIN_BAND)
   );
+  /** The sheet has risen from rest far enough to reach the stations strip. */
+  sheetOverStrip = $derived(this.sheetTopNow > 0 && this.sheetTopNow < this.detailsSheetTop - STATION_DOCK_GAP);
   mapBandBottom = $derived.by(() => {
     if (!this.mobileLayout || !this.detailsSheetTop) return 0;
     return this.detailsSheetTop - (this.stationsDocked ? STATION_DOCK_HEIGHT + STATION_DOCK_GAP : 0);

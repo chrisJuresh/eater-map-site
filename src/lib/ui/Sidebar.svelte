@@ -275,6 +275,19 @@
     return () => observer.disconnect();
   });
 
+  // The edge as it moves, for the stations strip: it lies over the sheet's shadow, but
+  // the sheet itself has to pass over it. The observer reports every height on the way.
+  $effect(() => {
+    const panel = sheetEl;
+    if (!panel || !app.mobileLayout || !app.selected) {
+      app.sheetTopNow = 0;
+      return;
+    }
+    const observer = new ResizeObserver(() => (app.sheetTopNow = Math.round(window.innerHeight - panel.offsetHeight)));
+    observer.observe(panel);
+    return () => observer.disconnect();
+  });
+
   // ---- Share ---------------------------------------------------------------------
   let shareFeedback = $state(''); // '' | 'Copied ✓' | 'Copy failed'
   let shareTimer = 0;
