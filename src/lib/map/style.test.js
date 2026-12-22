@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { contrast } from '../theme.js';
-import { buildLocalStyle, buildOnlineStyle } from './style.js';
+import { STATION_ICON, STATION_LAYER, buildLocalStyle, buildOnlineStyle, stationIcon } from './style.js';
 
 const LAND = '#23262b';
 const { features } = JSON.parse(readFileSync('static/tube-lines.geojson', 'utf8'));
@@ -9,6 +9,22 @@ const colorsWhere = (tfl) => [
   ...new Set(features.map((f) => f.properties).filter((p) => p.color && p.base === false && p.tfl === tfl).map((p) => p.color))
 ];
 const layer = (style, id) => style.layers.find((l) => l.id === id);
+
+describe('stations', () => {
+  it('are squares, in an image that takes the theme\'s colours', () => {
+    expect(layer(buildLocalStyle(), STATION_LAYER).layout['icon-image']).toBe(STATION_ICON);
+    const { image, options } = stationIcon();
+    const inside = (x, y) => image.data[(y * image.width + x) * 4 + 3] > 191; // the edge is at 0.75
+    const mid = image.width / 2;
+    const reach = 5 * options.pixelRatio;
+    expect(options.sdf).toBe(true);
+    expect(inside(mid, mid)).toBe(true);
+    expect(inside(mid + reach, mid)).toBe(true);
+    // Past where a circle of that size would end.
+    expect(inside(mid + Math.round(reach * 0.9), mid + Math.round(reach * 0.9))).toBe(true);
+    expect(inside(mid + 2 * reach, mid)).toBe(false);
+  });
+});
 
 describe('dark map', () => {
   it('has the same layers as the light one, in the same order', () => {
