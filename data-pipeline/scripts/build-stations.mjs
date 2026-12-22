@@ -15,14 +15,14 @@
 //     only a fallback for stations no relation stops at, because tracks that
 //     merely pass by (Eurostar under Dalston) would otherwise be listed.
 //
-// Line names and colours are taken from tube-lines.geojson, so the popup always
-// says what the map draws. Needs internet once, and tube-lines.geojson to exist.
+// Line names and colours come from rail-lines.mjs, as the map's do, so the popup says
+// what the map draws. Needs internet once, and tube-lines.geojson to exist.
 // Usage: node data-pipeline/scripts/build-stations.mjs
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { overpass, resolveLine, ROUTES_QUERY, routeLabel } from './rail-lines.mjs';
+import { overpass, resolveLine, ROUTES_QUERY } from './rail-lines.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const IN = join(ROOT, 'static', 'tube-lines.geojson');
@@ -57,27 +57,13 @@ function segmentDistanceSq(px, py, ax, ay, bx, by) {
   return cx * cx + cy * cy;
 }
 
-// ---- The map's own vocabulary -------------------------------------------------
-
-// colour -> { name, tfl } exactly as drawn, so a station never lists a line
-// under a different name or colour than the one on the map.
-function lineVocabulary(features) {
-  const byColor = new Map();
-  for (const feature of features) {
-    const { line, color, tfl } = feature.properties || {};
-    if (!line || !color || byColor.has(color)) continue;
-    byColor.set(color, { name: line, color, tfl: Boolean(tfl) });
-  }
-  return byColor;
-}
-
 // ---- Index of drawn line geometry (fallback path) -----------------------------
 
 function indexSegments(features) {
   const grid = new Map();
   for (const feature of features) {
-    const { line, color, tfl } = feature.properties || {};
-    if (!line) continue;
+    const { line, color, tfl, lod } = feature.properties || {};
+    if (!line || lod !== 3) continue; // the closest to the real tracks
     const parts =
       feature.geometry.type === 'MultiLineString' ? feature.geometry.coordinates : [feature.geometry.coordinates];
     for (const part of parts) {
@@ -178,7 +164,6 @@ const byImportance = (a, b) => Number(b.tfl) - Number(a.tfl) || a.name.localeCom
 
 async function main() {
   const geojson = JSON.parse(readFileSync(IN, 'utf8'));
-  const vocabulary = lineVocabulary(geojson.features);
 
   const nodes = [];
   for (const feature of geojson.features) {
@@ -199,14 +184,8 @@ async function main() {
   let stops = 0;
   for (const el of routesJson?.elements || []) {
     if (el.type !== 'relation') continue;
-    const resolved = resolveLine(el.tags || {}, el.tags?.route);
-    if (!resolved) continue;
-    const line = vocabulary.get(resolved.color) || {
-      name: routeLabel(el.tags, resolved.tfl),
-      color: resolved.color,
-      tfl: resolved.tfl
-    };
-    if (!line.name) continue;
+    const line = resolveLine(el.tags || {}, el.tags?.route);
+    if (!line) continue;
     for (const member of el.members || []) {
       if (member.type !== 'node' || !/^stop/.test(member.role || '') || !Number.isFinite(member.lat)) continue;
       const mx = toX(member.lon);
