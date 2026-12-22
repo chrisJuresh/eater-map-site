@@ -86,7 +86,7 @@ describe('tapping', () => {
     expect(lookOf(open, { mayHaveClosed: true })).toBe('check');
     expect(lookOf(unknown, {})).toBe('check');
     expect(lookOf(unknown, {}, true)).toBe('open'); // at any time, hours do not matter
-    expect(['shut', 'late', 'paused', 'gone'].map((state) => lookOf({ state, faded: true }, {}))).toEqual(['closed', 'closed', 'paused', 'gone']);
+    expect(['shut', 'late', 'paused', 'gone'].map((state) => lookOf({ state, faded: true }, {}))).toEqual(['closed', 'late', 'paused', 'gone']);
   });
 
   it('presses a fanned dot where it is drawn, not where it came from', () => {

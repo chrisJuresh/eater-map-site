@@ -65,7 +65,8 @@ src/
       PriceFilter.svelte    Segmented All/$/$$/$$$/$$$$
       OpenFilter.svelte     "Open now" pill and menu: now / later / any time, and
                             whether closed places are faded or hidden
-      StatusIcon.svelte     The closed / temporarily closed / shut icon in lists
+      StatusIcon.svelte     The icon in lists: clock (closes too soon), moon (closed at
+                            this hour), amber ! (for now), cross (for good)
       LinesPopup.svelte     Stations within a walk of the popup's root, each
                             with the lines that serve it
       RoadmapMenu.svelte    Planned-features menu (bottom right)
@@ -102,10 +103,11 @@ src/
   quicker of walking and public transport, by distance alone so it works offline).
   A dot is louder the surer you are to eat there (`lookOf` and `LOOKS` in
   `markers.js`): open is solid; hours unknown, or `mayHaveClosed`, is fainter with a
-  grey `?`; closed is smaller, fainter and half as saturated, with an amber `!` if it
+  grey `?`; closing before you could eat is as faint, with a grey clock (it may be open
+  as you look, so it is not greyed like a closed one); closed is smaller, fainter and half as saturated, with an amber `!` if it
   is closed for now; shut for good is a small grey cross at every zoom. An outlined or
   hollow dot was tried for "unknown" and drew the eye more than a solid one. The `?`
-  is left off where it is too small to read. Each is on a layer UNDER the one before,
+  and clock are left off where they are too small to read. Each is on a layer UNDER the one before,
   and cut out beneath it (`prepareGroup`'s `above`), or a cross would show through a
   see-through open dot and seem to be about it. All stay tappable (an open dot wins a
   tie) because the data can be wrong. Counts leave out the closed ones, not the unknown.
