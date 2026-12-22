@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addDetails,
   annotateRestaurants,
   closedRank,
   distanceMeters,
@@ -41,6 +42,19 @@ describe('annotateRestaurants', () => {
   it('gives unique markers no offset', () => {
     expect(annotated[1].offsetX).toBe(0);
     expect(annotated[1].offsetY).toBe(0);
+  });
+});
+
+describe('addDetails', () => {
+  it('fills in the same objects, and what they can be found by', () => {
+    const places = annotateRestaurants([{ id: 'a', name: 'Alpha', lat: 51.5, lon: -0.1 }, { id: 'b', name: 'Beta', lat: 51.6, lon: -0.1 }]);
+    const [alpha] = places;
+    addDetails(places, { a: { descriptions: [{ text: 'Famous Dumplings' }], sources: [{ pageTitle: 'Best Chinese' }] } });
+    expect(places[0]).toBe(alpha);
+    expect(alpha.searchText).toContain('famous dumplings');
+    expect(alpha.guideText).toBe('best chinese');
+    expect(alpha.nameText).toBe('alpha');
+    expect(places[1].searchText).toBe('beta'); // none for it: left as it was
   });
 });
 

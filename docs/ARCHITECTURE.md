@@ -11,6 +11,7 @@ src/
                           and global base
   app.html                PWA meta / manifest / icons; picks light or dark before
                           the first paint
+  hooks.client.js         Asks for the first map tiles while the map's code is on its way
   service-worker.js       Offline lifecycle: verified shell install, background
                           map pack (streaming progress messages), HTTP-Range
                           slicing so .pmtiles reads work from cache
@@ -27,6 +28,9 @@ src/
                           Asked for by the portfolio, which vendors the output
     export/collect.js     …and this is where that collection happens
   lib/
+    generated/            What the site loads, written by scripts/site-data.mjs (git-ignored)
+    assets.js             Where those files are once built, hash and all
+    settled.js            "The map has finished drawing": background work waits for it
     constants.js          EVERY tuned constant (zooms, bounds, opacities, keys)
     state.svelte.js       AppState (runes class): data, filters, selection,
                           offline/install state, popups, in-view list
@@ -50,6 +54,8 @@ src/
                           selected above all; sprite cache; the motion of every
                           dot that is not at rest; activate() = tap → select /
                           lines
+      railPacks.js        The rail network's tiles: how they are packed, and served
+      firstTiles.js       Which tiles the map will open on, before there is a map
       glPainter.js        Puts 2D canvas images into the map's WebGL canvas for
                           markers.js: sprites, flat-opacity groups, patches
       fan.js              Pure geometry: which overlapping dots open into a fan
@@ -360,16 +366,41 @@ src/
   verifies, so an interrupted upgrade keeps the last known-good map.
   Navigations are **network-first** with a bounded wait (instant from cache when
   the device reports offline); hashed assets are cache-first. pmtiles Range
-  requests are sliced from the cached copy.
+  requests are sliced from the cached copy, or passed to the server until there is one.
 - **Updates**: `src/lib/offline/client.js` is the single registration owner
   (SvelteKit's automatic registration is off — see `svelte.config.js`). It
   registers with `updateViaCache: 'none'`, promotes any waiting worker, and
-  reloads the tab once when control passes to a different build. Keeping HTML
+  reloads the tab once when control passes to a different build from the tab's own (the
+  new worker is asked which it is: after a deploy the page is usually new already). Keeping HTML
   network-first is what stops a stale build pinning a browser: a cache-first
   shell serves old HTML that re-arms the worker, and reloading never escapes it.
   Policy lives in `src/lib/offline/cache-policy.js` and is unit tested.
 - `.pmtiles` are committed as plain Git binaries (NOT LFS — Vercel serves LFS
   pointer stubs). Detail tiles stay ≤ z14 to fit GitHub's 100 MB file limit.
+
+## Loading
+
+What a phone waits for is as much its own processor as the connection, so work goes to
+the build where it can. Measure on a slowed-down processor before changing any of this.
+
+- **Rail is cut into tiles at build time** (`scripts/site-data.mjs` → `railPacks.js`), with
+  the library and settings MapLibre uses on GeoJSON, so it draws the same. As a GeoJSON
+  source every visit parsed 6 MB, cut it up, and copied all of it back to the page. Edit
+  `static/tube-lines.geojson` as before; `pnpm build` and `pnpm dev` cut it again.
+- **Restaurants come in two halves**: `places.json` (the dots, filters and lists) and then
+  `details.json` (descriptions, guides, links; seven times the size), merged onto the same
+  objects. `app.detailed` says it is in. A new field goes in `places.json` unless
+  `DETAIL_FIELDS` names it. A `?r=` link waits for both, so its sheet opens complete.
+- **Everything the first view needs is asked for at once**: `scripts/preload.mjs` names the
+  page's code and data in the built HTML, and `hooks.client.js` fetches the opening tiles.
+  `details.json` is deliberately not preloaded: it held up the code.
+- **The map opens on the home view** (`bounds`), not on another view first, whose tiles
+  would be wasted.
+- **Background work waits for the map** (`whenMapSettled`): registering the worker, and the
+  offline pack.
+- **Hashed files are kept for good** (`vercel.json`), the generated data included. Street
+  tiles are kept in `eater-tiles`: drawn at once, and refreshed behind if over a day old.
+- MapLibre does not check our style in production (`validateStyle`); `style.test.js` does.
 
 ## URL state
 

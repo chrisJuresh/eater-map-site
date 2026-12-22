@@ -44,3 +44,6 @@ dev-server*.log
 # file if git puts it there.
 .claude/worktrees/
 .claude/settings.local.json
+
+# Written by scripts/site-data.mjs from the above
+src/lib/generated/

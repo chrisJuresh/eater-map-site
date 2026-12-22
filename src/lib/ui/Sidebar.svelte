@@ -18,7 +18,12 @@
   let leaveTimer = 0;
   let leaving = $state.raw(null);
   const selected = $derived(app.selected ?? leaving);
-  const googleMapsUrl = $derived(selected ? getGoogleMapsUrl(selected) : '');
+  // Its descriptions and links can land while it is open, on the same object.
+  const details = $derived.by(() => {
+    app.detailed;
+    return selected && { ...selected };
+  });
+  const googleMapsUrl = $derived(details ? getGoogleMapsUrl(details) : '');
   const citymapperUrl = $derived(selected ? getCitymapperUrl(selected, app.userLocation, app.isAndroid) : '');
 
   // ---- In-view list ------------------------------------------------------------
@@ -59,10 +64,10 @@
 
   // ---- Descriptions (already sorted in the data: 38-best first, then longest) ---
   const descriptions = $derived(
-    selected?.descriptions?.length
-      ? selected.descriptions
-      : selected?.description
-        ? [{ text: selected.description, pageTitle: selected.pageTitle, entryUrl: selected.entryUrl }]
+    details?.descriptions?.length
+      ? details.descriptions
+      : details?.description
+        ? [{ text: details.description, pageTitle: details.pageTitle, entryUrl: details.entryUrl }]
         : []
   );
 
@@ -70,20 +75,20 @@
   const guideLinks = $derived.by(() => {
     const out = [];
     const seen = new Set();
-    for (const s of selected?.sources || []) {
+    for (const s of details?.sources || []) {
       if (!s.entryUrl || seen.has(s.entryUrl)) continue;
       seen.add(s.entryUrl);
       out.push(s);
     }
-    if (!out.length && selected?.entryUrl) out.push({ pageTitle: selected.pageTitle, entryUrl: selected.entryUrl });
+    if (!out.length && details?.entryUrl) out.push({ pageTitle: details.pageTitle, entryUrl: details.entryUrl });
     return out;
   });
   const websiteUrls = $derived(
-    selected?.websiteUrls?.length ? selected.websiteUrls : selected?.websiteUrl ? [selected.websiteUrl] : []
+    details?.websiteUrls?.length ? details.websiteUrls : details?.websiteUrl ? [details.websiteUrl] : []
   );
-  const phones = $derived(selected?.phones?.length ? selected.phones : selected?.phone ? [selected.phone] : []);
+  const phones = $derived(details?.phones?.length ? details.phones : details?.phone ? [details.phone] : []);
   // Named, not bare links: two restaurants in one hotel can share a dot.
-  const bookings = $derived(selected?.closed === 'permanent' ? [] : selected?.bookings || []);
+  const bookings = $derived(details?.closed === 'permanent' ? [] : details?.bookings || []);
   const guideCount = $derived(guideLinks.length);
 
   let sheetEl = $state(null);

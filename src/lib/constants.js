@@ -10,6 +10,7 @@ export const SEARCH_ZOOM = 15;
 /** Zoom where coarse GB tiles hand off to the detailed restaurant-area tiles. */
 export const BASEMAP_HANDOFF_ZOOM = 9;
 export const HOME_VIEW_PADDING = 32;
+export const HOME_MAX_ZOOM = 11;
 /** The 820px CSS breakpoint in JS: below it the chrome stacks OVER the map
  *  (search dropdown on top, details as a bottom sheet) instead of beside it. */
 export const MOBILE_LAYOUT_MAX_WIDTH = 820;

@@ -93,7 +93,7 @@ src/
   lib/ui/                 Search, filters, sidebar/details, popups, install flow
   service-worker.js       Offline precache with progress + PMTiles Range slicing
 static/basemap/           Bundled offline vector tiles, fonts, sprites
-static/tube-lines.geojson Colour-coded rail network (generated)
+static/tube-lines.geojson Colour-coded rail network (generated); the build cuts it into tiles
 static/stations.json      Stations + the lines serving each, for the walk popup (generated)
 docs/ARCHITECTURE.md      Module map + rendering/interaction invariants
 DEPLOYMENT.md             Vercel, domains, basemap and data build notes

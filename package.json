@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "build": "node scripts/fetch-data.mjs && node scripts/dedupe.mjs --write && vite build",
+    "dev": "node scripts/site-data.mjs && vite --host 127.0.0.1",
+    "build": "node scripts/fetch-data.mjs && node scripts/dedupe.mjs --write && node scripts/site-data.mjs && vite build",
     "fetch:data": "node scripts/fetch-data.mjs --force",
     "preview": "vite preview --host 127.0.0.1",
     "export:data": "python data-pipeline/scripts/build-public-data.py",
@@ -16,6 +16,9 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@maplibre/geojson-vt": "6.1.1",
+    "@maplibre/maplibre-gl-style-spec": "24.10.0",
+    "@maplibre/vt-pbf": "4.3.2",
     "@sveltejs/adapter-static": "^3.0.10",
     "@sveltejs/kit": "^2.68.0",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",

@@ -20,6 +20,9 @@ export const SCRIPT_URL = '/service-worker.js';
 // foregrounded or the connection returns.
 const UPDATE_THROTTLE_MS = 60_000;
 
+// How long a worker that has just taken over gets to say which build it is.
+const VERSION_REPLY_MS = 2000;
+
 function noop() {}
 
 function alreadyReloaded(session, flag) {
@@ -114,10 +117,31 @@ export async function enableOfflineWorker({
 
   const promoteWaiting = () => registration.waiting?.postMessage({ type: 'skip-waiting' });
 
-  const onControllerChange = () => {
+  // Navigations go to the network first, so after a deploy this tab usually has the new
+  // build already, and only the worker was behind. Reloading then would throw away a
+  // map that has just finished drawing. The new worker says which build it is; no
+  // answer counts as another one.
+  const isOurBuild = () =>
+    new Promise((resolve) => {
+      const controller = serviceWorker.controller;
+      if (!version || !controller?.postMessage) return resolve(false);
+      const done = (same) => {
+        clearTimeout(timer);
+        serviceWorker.removeEventListener?.('message', onReply);
+        resolve(same);
+      };
+      const onReply = (event) => {
+        if (event?.data?.type === 'version') done(event.data.version === version);
+      };
+      const timer = setTimeout(done, VERSION_REPLY_MS, false);
+      serviceWorker.addEventListener?.('message', onReply);
+      controller.postMessage({ type: 'get-version' });
+    });
+
+  const onControllerChange = async () => {
     // First-ever claim: this tab already runs the newest build, so there is
     // nothing to reload for.
-    if (!hadController || alreadyReloaded(session, RELOAD_FLAG)) return;
+    if (!hadController || (await isOurBuild()) || alreadyReloaded(session, RELOAD_FLAG)) return;
     markReloaded(session, RELOAD_FLAG);
     reload();
   };

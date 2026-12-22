@@ -10,6 +10,15 @@ export const CACHE_PREFIX = 'eater-';
 export const META_CACHE = `${CACHE_PREFIX}meta`;
 export const META_KEY = '/__eater_versions__';
 
+// Street tiles from the online map, kept so that somewhere you have looked at before
+// draws at once. Unversioned: a new build does not change them.
+export const TILE_CACHE = `${CACHE_PREFIX}tiles`;
+export const TILE_HOST = 'api.protomaps.com';
+/** Oldest go first past this many: some tens of MB. */
+export const TILE_CACHE_MAX = 400;
+/** Older than this, a tile is still drawn, and fetched again for next time. */
+export const TILE_FRESH_MS = 24 * 60 * 60 * 1000;
+
 // The canonical key the app shell is cached under. Navigations are always stored
 // here rather than under their full URL, so `?r=<id>` deep links cannot each
 // pin their own copy of the HTML.
@@ -28,12 +37,22 @@ const SHELL_STATIC = /^\/(manifest\.webmanifest|favicon\.[a-z0-9]+|icons\/)/;
 // Paths this worker is allowed to populate at runtime. A catch-all cache would
 // let arbitrary query-unique responses accumulate until the next release.
 const RUNTIME_CACHEABLE = ['/_app/', '/basemap/', '/data/', '/icons/'];
-const RUNTIME_CACHEABLE_EXACT = new Set(['/', '/manifest.webmanifest', '/tube-lines.geojson', '/stations.json']);
+const RUNTIME_CACHEABLE_EXACT = new Set(['/', '/manifest.webmanifest']);
 
 // Assets whose URL already contains a content hash, so a cached copy can never
 // be wrong for that URL.
 export function isImmutableAsset(pathname) {
   return pathname.startsWith('/_app/immutable/');
+}
+
+// The data the build writes (scripts/site-data.mjs) is hashed like the code, but it is
+// megabytes, so it goes in the pack.
+const BUILT_DATA = /^\/_app\/immutable\/assets\/(.+)\.[\w-]{8}(\.(?:json|bin))$/;
+
+/** What a built data file is, whichever build it came from; null for anything else. */
+export function dataName(pathname) {
+  const match = BUILT_DATA.exec(pathname);
+  return match && match[1] + match[2];
 }
 
 export function isHtmlPath(pathname) {
@@ -58,7 +77,7 @@ export function cacheNames(version) {
 // must never be deleted — this origin may host other applications.
 export function parseCacheName(name) {
   if (typeof name !== 'string' || !name.startsWith(CACHE_PREFIX)) return null;
-  if (name === META_CACHE) return { family: 'meta', version: null };
+  if (name === META_CACHE || name === TILE_CACHE) return { family: 'meta', version: null };
 
   const rest = name.slice(CACHE_PREFIX.length);
   const separator = rest.indexOf('-');
@@ -127,8 +146,10 @@ export function appPath(pathname, base = '') {
 // Split the build manifest into the shell (installed synchronously, install
 // fails without it) and the offline pack (downloaded in the background).
 export function partitionPrecache({ build = [], files = [], prerendered = [] } = {}, { base = '' } = {}) {
-  const shell = new Set([`${base}${SHELL_KEY}`, ...prerendered, ...build]);
-  const pack = new Set();
+  const isData = (file) => dataName(appPath(file, base)) !== null;
+  const shell = new Set([`${base}${SHELL_KEY}`, ...prerendered, ...build.filter((file) => !isData(file))]);
+  // First in the queue: the map is no use offline without them.
+  const pack = new Set(build.filter(isData));
   for (const file of files) {
     if (SHELL_STATIC.test(appPath(file, base))) shell.add(file);
     else pack.add(file);
@@ -143,8 +164,8 @@ export function partitionPrecache({ build = [], files = [], prerendered = [] } =
  * pins a browser to a stale build, because the stale shell re-arms the worker on
  * every load and a reload never reaches the new deploy.
  */
-export function strategyFor({ pathname = '/', mode, destination, sameOrigin = true } = {}) {
-  if (!sameOrigin) return 'passthrough';
+export function strategyFor({ pathname = '/', mode, destination, sameOrigin = true, host = '' } = {}) {
+  if (!sameOrigin) return host === TILE_HOST ? 'tile' : 'passthrough';
   if (pathname.endsWith('.pmtiles')) return 'range';
   if (mode === 'navigate' || destination === 'document') return 'network-first';
   if (isImmutableAsset(pathname)) return 'cache-first';
@@ -155,8 +176,9 @@ export function strategyFor({ pathname = '/', mode, destination, sameOrigin = tr
 // How long a navigation waits for the network before falling back to the cached
 // shell. Bounded both ways: a captive portal or dead connection must not block
 // startup, and a stale shell must not survive more than the one load it took to
-// revalidate behind it.
-export const NAVIGATION_TIMEOUT_MS = 3000;
+// revalidate behind it. The page is 2 KB: past a second or so, it is the connection
+// that is bad, and the copy here is almost always the same one.
+export const NAVIGATION_TIMEOUT_MS = 1200;
 
 /**
  * Decide how to answer a navigation.

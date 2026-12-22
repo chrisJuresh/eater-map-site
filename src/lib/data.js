@@ -1,5 +1,7 @@
 // Restaurant data loading, annotation, and filtering. Pure where possible.
 
+import { assetUrl } from './assets.js';
+
 /**
  * Spread markers that share the exact same coordinate into small rings so they
  * remain individually clickable.
@@ -11,6 +13,22 @@ export function markerOffset(index, count) {
   const angle = ((index % 8) / inRing) * Math.PI * 2;
   const radius = Math.min(24, 6 + ring * 5);
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+}
+
+/** The search text, from whatever of a restaurant has loaded so far. */
+function searchFields(item) {
+  // Deduped records carry descriptions[]/sources[]; fall back to single fields.
+  const descriptionTexts = item.descriptions?.length ? item.descriptions.map((d) => d.text) : [item.description];
+  const sourceTitles = item.sources?.length ? item.sources.map((s) => s.pageTitle) : [item.pageTitle];
+  return {
+    searchText: [item.name, item.nowCalled, item.address, item.priceRange, item.openFor, item.bestFor, ...descriptionTexts, ...sourceTitles]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase(),
+    // Ranking only: which part of searchText a query hit.
+    nameText: [item.name, item.nowCalled].filter(Boolean).join(' ').toLowerCase(),
+    guideText: sourceTitles.filter(Boolean).join(' ').toLowerCase()
+  };
 }
 
 /** Annotate raw entries with numeric coords, ring offsets, and search text. */
@@ -26,22 +44,13 @@ export function annotateRestaurants(items) {
     const duplicateIndex = duplicateSeen.get(key) || 0;
     duplicateSeen.set(key, duplicateIndex + 1);
     const offset = markerOffset(duplicateIndex, duplicateCounts.get(key) || 1);
-    // Deduped records carry descriptions[]/sources[]; fall back to single fields.
-    const descriptionTexts = item.descriptions?.length ? item.descriptions.map((d) => d.text) : [item.description];
-    const sourceTitles = item.sources?.length ? item.sources.map((s) => s.pageTitle) : [item.pageTitle];
     return {
       ...item,
       lat: Number(item.lat),
       lon: Number(item.lon),
       offsetX: offset.x,
       offsetY: offset.y,
-      searchText: [item.name, item.nowCalled, item.address, item.priceRange, item.openFor, item.bestFor, ...descriptionTexts, ...sourceTitles]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase(),
-      // Ranking only: which part of searchText a query hit.
-      nameText: [item.name, item.nowCalled].filter(Boolean).join(' ').toLowerCase(),
-      guideText: sourceTitles.filter(Boolean).join(' ').toLowerCase()
+      ...searchFields(item)
     };
   });
 }
@@ -86,12 +95,36 @@ export function distanceMeters(a, b) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-export async function loadRestaurants(fetchFn = fetch) {
-  const response = await fetchFn('/data/restaurants.json');
+async function fetchJson(name, fetchFn) {
+  const response = await fetchFn(assetUrl(name));
   if (!response.ok) throw new Error(`Data request failed with ${response.status}`);
-  const payload = await response.json();
+  return response.json();
+}
+
+/** Every restaurant, without its descriptions and links (see scripts/site-data.mjs):
+ *  all the map needs to draw, in a seventh of the bytes. */
+export async function loadPlaces(fetchFn = fetch) {
+  const payload = await fetchJson('places.json', fetchFn);
   return {
     restaurants: annotateRestaurants(payload.restaurants || []),
     stats: payload.stats || null
   };
+}
+
+export const loadDetails = (fetchFn = fetch) => fetchJson('details.json', fetchFn);
+
+/** Fill in the descriptions and links, on the same objects: the map knows a restaurant
+ *  by identity, and it may already be selected. */
+export function addDetails(restaurants, details) {
+  for (const restaurant of restaurants) {
+    Object.assign(restaurant, details[restaurant.id]);
+    Object.assign(restaurant, searchFields(restaurant));
+  }
+}
+
+/** Both halves at once, for the dev pages. */
+export async function loadRestaurants(fetchFn = fetch) {
+  const [places, details] = await Promise.all([loadPlaces(fetchFn), loadDetails(fetchFn)]);
+  addDetails(places.restaurants, details);
+  return places;
 }

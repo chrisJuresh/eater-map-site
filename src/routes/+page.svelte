@@ -2,7 +2,8 @@
   import { onMount, tick as settled, untrack } from 'svelte';
   import { pushState, replaceState } from '$app/navigation';
   import { MOBILE_LAYOUT_MAX_WIDTH, MOBILE_SEARCH_VISIBLE_RESULTS } from '$lib/constants.js';
-  import { loadRestaurants } from '$lib/data.js';
+  import { addDetails, loadDetails, loadPlaces } from '$lib/data.js';
+  import { whenMapSettled } from '$lib/settled.js';
   import { geocodePlace, isArea } from '$lib/geocode.js';
   import { buildAppUrl, parseUrlState, serializeView } from '$lib/urlState.js';
   import { AppState } from '$lib/state.svelte.js';
@@ -97,9 +98,10 @@
     window.addEventListener('popstate', onPopState);
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
-      navigator.serviceWorker.ready
-        .then(() => navigator.serviceWorker.controller?.postMessage({ type: 'get-status' }))
-        .catch(() => {});
+      const ask = (message) => navigator.serviceWorker.ready.then(() => navigator.serviceWorker.controller?.postMessage(message)).catch(() => {});
+      ask({ type: 'get-status', download: false });
+      // The offline map is ~85 MB. Started now, it would be competing with this one.
+      whenMapSettled.then(() => ask({ type: 'get-status' }));
     }
 
     // What is open changes with the clock. Phones freeze timers in the background, so
@@ -135,9 +137,11 @@
     app.loading = true;
     app.loadError = '';
     try {
-      const { restaurants, stats } = await loadRestaurants();
+      const { restaurants, stats } = await loadPlaces();
       app.setRestaurants(restaurants, stats);
       mapView?.applyFallbackHomeView();
+      app.loading = false;
+      await fillIn(); // not before: it is a big file, and would hold the dots up
       if (pendingRestaurantId) {
         const restaurant = app.byId.get(pendingRestaurantId);
         pendingRestaurantId = null;
@@ -158,6 +162,16 @@
     }
   }
 
+  /** The descriptions and links, which come after the dots. */
+  async function fillIn() {
+    try {
+      addDetails(app.restaurants, await loadDetails());
+      app.detailed = true;
+    } catch {
+      app.notify('The descriptions didn’t load', { label: 'Try again', run: () => (loaded = fillIn()) });
+    }
+  }
+
   // ---- URL sync (replaceState — no history spam, works offline) -----------------
   // The one entry that is added: on a phone, opening the details adds one, so that Back
   // closes them. Closing them any other way goes back too, so it never leaves a spare.
@@ -170,7 +184,7 @@
     if (goingBack) return; // onPopState writes it, on the entry it lands on
     try {
       // pendingRestaurantId keeps a shared ?r= alive while the data is still
-      // loading (the home-view moveend fires before the 4 MB fetch resolves).
+      // loading (the home-view moveend fires before the data arrives).
       const id = app.selected?.id ?? pendingRestaurantId ?? null;
       const url = buildAppUrl({ restaurantId: id, viewHash });
       if (app.selected !== linked) linked = null;
