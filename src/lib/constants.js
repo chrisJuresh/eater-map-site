@@ -128,7 +128,12 @@ export const RAIL_WAIT_MAX_MINUTES = 6;
  *  straight-line km by whatever public transport there is. */
 export const ROUGH_BASE_MINUTES = 10;
 export const ROUGH_MINUTES_PER_KM = 3.5;
-/** Further away than this and you are planning, not setting off: use the time now. */
+/** From further out a fast train does most of it, so each km costs less than the last:
+ *  these minutes, then this many times the square root of the km, once that is quicker. */
+export const ROUGH_FAR_BASE_MINUTES = 20;
+export const ROUGH_FAR_MINUTES_PER_ROOT_KM = 10;
+/** Further away than this and you are planning, not setting off: whether a place is open
+ *  goes by the time now. How long it takes is shown however far it is. */
 export const TRAVEL_IGNORE_MINUTES = 120;
 
 // ---- Within a travel time --------------------------------------------------------

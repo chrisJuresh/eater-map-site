@@ -22,6 +22,8 @@ import {
   RAIL_EXIT_MINUTES,
   RAIL_WAIT_MAX_MINUTES,
   ROUGH_BASE_MINUTES,
+  ROUGH_FAR_BASE_MINUTES,
+  ROUGH_FAR_MINUTES_PER_ROOT_KM,
   ROUGH_MINUTES_PER_KM,
   WALK_METRES_PER_MINUTE,
   WALK_ROUTE_FACTOR
@@ -307,6 +309,10 @@ function stopsNear(network, place) {
   return stops;
 }
 
+/** By whatever public transport there is, going by the distance alone. */
+const roughMinutes = (km) =>
+  Math.min(ROUGH_BASE_MINUTES + km * ROUGH_MINUTES_PER_KM, ROUGH_FAR_BASE_MINUTES + Math.sqrt(km) * ROUGH_FAR_MINUTES_PER_ROOT_KM);
+
 /**
  * { minutes, made } from `from` to each of `places`, in their order. Until the graph
  * has landed, and outside the part of the country it covers, a guess from the distance.
@@ -325,8 +331,7 @@ export function journeysTo(network, from, places, moment, t = TUNING) {
       const total = found.minutes[stops[i]] + stops[i + 1] / t.walkSpeed;
       if (total < minutes) [minutes, made] = [total, found.made[stops[i]]];
     }
-    const rough = ROUGH_BASE_MINUTES + (metres / 1000) * ROUGH_MINUTES_PER_KM;
-    if (minutes === Infinity) [minutes, made] = [rough, RAIL];
+    if (minutes === Infinity) [minutes, made] = [roughMinutes(metres / 1000), RAIL];
     let walk = metres;
     if (metres / t.walkSpeed < minutes && onSouthBank(at) !== south) walk = metresAcross(start, at);
     if (walk / t.walkSpeed <= minutes) [minutes, made] = [walk / t.walkSpeed, 0];
