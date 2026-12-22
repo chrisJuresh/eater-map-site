@@ -90,27 +90,15 @@ describe('tapping', () => {
     }
   });
 
-  it('leaves every dot of a stack too big for one fan where you can press it', () => {
-    const data = Array.from({ length: 40 }, (_, i) => at(`r${i}`, (i % 7) * 4, Math.floor(i / 7) * 4));
-    const { renderer, select, placed } = setup(data);
-    select(data[0]);
-    expect(renderer.fan.moved.length).toBeGreaterThan(0);
-    for (const { restaurant, x, y } of Object.values(placed())) {
-      expect(renderer.activate({ x, y }, { touch: true }).restaurant.id).toBe(restaurant.id);
-    }
-  });
-
-  it('gives a dot at the edge of a full fan one of its own, and knows where it was', () => {
-    const data = Array.from({ length: 40 }, (_, i) => at(`r${i}`, (i % 7) * 4, Math.floor(i / 7) * 4));
-    const { renderer, select, placed } = setup(data);
-    select(data[0]);
-    const { restaurant } = renderer.fan.moved[0];
-    const { x, y } = placed()[restaurant.id];
-    expect(renderer.movedAsidePx(restaurant).x).toBeCloseTo(x, 3);
-    expect(renderer.movedAsidePx(restaurant).y).toBeCloseTo(y, 3);
-    expect(renderer.movedAsidePx(renderer.fan.members[3].restaurant)).toBeNull();
-    select(restaurant);
-    expect(renderer.fan.anchor).toBe(restaurant);
+  it('presses the nearest dot in a pile too crowded to open, and opens it closer in', () => {
+    // Pairs, 25px from the next: all one crowd at 16, and 100px apart at 18.
+    const data = Array.from({ length: 40 }, (_, i) => at(`r${i}`, (i % 5) * 25, Math.floor((i % 20) / 5) * 25 + (i < 20 ? 0 : 3)));
+    const { view, renderer, select, run } = setup(data);
+    select(data[7]);
+    expect(renderer.isFanOpen()).toBe(false);
+    view.zoom = 18;
+    run();
+    expect(renderer.isFanOpen()).toBe(true);
   });
 });
 
@@ -201,7 +189,7 @@ describe('zooming with a fan open', () => {
     pinch(0.03, 19.3); // past the map's own limit, where even the closest pair has parted
     expect(renderer.isFanOpen()).toBe(false);
     pinch(-0.03, 13);
-    expect(renderer.isFanOpen()).toBe(false);
+    expect(members()).toHaveLength(6); // few enough to open however far out
     expect(furthest).toBeLessThan(8);
   });
 
@@ -219,18 +207,20 @@ describe('zooming with a fan open', () => {
     }
   });
 
-  it('glides rather than hops when the pile is too big for one fan', () => {
+  it('glides rather than hops as a big pile opens and spreads', () => {
     // Uneven, like real streets: a regular grid would be too kind.
     const data = Array.from({ length: 90 }, (_, i) => at(`r${i}`, (((i * 37) % 101) - 37) * 1.5, (((i * 61) % 97) - 61) * 1.5));
-    data.unshift(at('middle'), at('beside', 5));
+    data.unshift(at('middle'), at('beside', 2));
     const { view, renderer, select, run } = setup(data, { zoom: 15 });
     select(data[0]);
-    expect(renderer.fan.moved.length).toBeGreaterThan(20);
+    expect(renderer.isFanOpen()).toBe(false);
     const speeds = [];
     let before = null;
-    while (view.zoom < 17.5) {
+    let most = 0;
+    while (view.zoom < 19) {
       view.zoom += 0.02;
       run(1);
+      most = Math.max(most, renderer.fan?.members.length ?? 0);
       const now = new Map([...renderer.motion].map(([id, { x, y }]) => [id, { x, y }]));
       for (const [id, { x, y }] of before ?? []) {
         const to = now.get(id) ?? { x: 0, y: 0 };
@@ -238,8 +228,9 @@ describe('zooming with a fan open', () => {
       }
       before = now;
     }
+    expect(most).toBeGreaterThan(5);
     speeds.sort((a, b) => a - b);
-    expect(speeds[Math.floor(speeds.length * 0.95)]).toBeLessThan(5);
+    expect(speeds[Math.floor(speeds.length * 0.95)]).toBeLessThan(4);
   });
 
   it('hands over to the selected dot once it has parted from the anchor', () => {
@@ -268,6 +259,6 @@ describe('selectionBox', () => {
     }
     select(data[3]);
     const dot = renderer.selectionBox();
-    expect(dot.right - dot.left).toBeLessThan(60);
+    expect(dot.right - dot.left).toBeLessThan(70);
   });
 });

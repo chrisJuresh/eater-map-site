@@ -76,7 +76,8 @@ src/
   They are drawn onto one offscreen layer composited at a flat
   `MARKER_LAYER_OPACITY` (0.8), so the map shows through and overlaps never
   darken; the selected marker is outside that layer and stays opaque. Priced markers (the "38 Best London" set) are always above
-  regular ones; a selected restaurant renders above everything.
+  regular ones; a selected restaurant renders above everything, larger and in a dark
+  ring (white in dark mode) that nothing else on the map has.
   A dot's radius follows the zoom continuously (`MARKER_RADIUS_STOPS`), and its
   ring, shadow and price label follow its radius: there are no detail tiers, since
   a tier is a step every dot on the map takes at once, mid-pinch. Restaurants at
@@ -219,25 +220,31 @@ src/
 - **Interaction**: clicking selects the nearest marker (never zooms). There is no Reset button: the locate control is the
   only camera reset, flying to the live location when there is one and re-fitting
   the London home view when location is unavailable or denied. The fan is **selection-driven**:
-  selecting a dot that overlaps others at zoom ≥ `FAN_MIN_ZOOM` opens the stack. The
+  selecting a dot that overlaps others opens the stack, if there is room to. The
   selected dot stays exactly where it was tapped and its neighbours are pushed off it
-  and each other until every pair is `FAN_GAP` apart, no further, each with a leg back
-  to where it really is. Four rules make it behave:
+  and each other until every pair is `FAN_GAP` apart, no further. Five rules make it behave:
   1. *It follows the zoom*, worked out on every frame of a pinch, not when the pinch
      ends, and always carrying on from the frame before so that dots glide. As real
      positions spread, each dot needs less pushing, so dots slide home by themselves
      and the fan is gone when nothing overlaps.
-  2. *Nothing shows underneath it.* A dot that a pushed one would land on joins the
-     fan. At `FAN_MAX` it is full, and whatever is still under it is moved out to its
-     edge (`makeRoom`), nudging along the dots already there. **No dot is ever hidden
-     or covered**, however big the pile. They stand closer together than fanned dots,
-     and have no legs, since a hundred would be a tangle. Tapping one opens a fan of its
-     own at its real spot, and the map slides to keep it by your finger, as far
-     as that fan fits on screen.
+  2. *Crowding decides, not the zoom.* A dot that a pushed one would land on joins the
+     fan, so nothing shows underneath it and nobody is left out. If that takes more
+     than `FAN_MAX` seats the pile is too crowded and the fan stays shut until you
+     zoom in. So four places in a village open from any distance, Soho from about
+     zoom 15 or 16, and everything by 17. (Earlier versions opened Soho regardless, and
+     first hid the dots that did not fit, then packed them round the edge.)
   3. *Choosing another dot in it changes nothing but the highlight.* Only once the
      zoom changes can the chosen dot, if it has parted from the first, take over as
      the one that stays put.
   4. *What you press is what you see*: hit testing uses the positions being drawn.
+  5. *It says where each place really is.* Most real spots are under the tapped dot,
+     so a thin line to them was mostly hidden. Each dot has a tail in its own colour
+     instead, wide at the dot and tapering to the spot, which gives the direction even
+     when only its first few px show. The selected dot's line and spot are drawn over
+     every other dot.
+
+  Closed restaurants are smaller in a fan, by how closed they are (`fanScale`): shut at
+  the moment, for some weeks, for good.
   Escape closes
   help → popups → details (which collapses the fan).
 - **Deduped details**: each record is one restaurant merged from many Eater

@@ -15,10 +15,8 @@ import {
   FAN_CLEARANCE,
   FAN_GAP,
   FAN_MAX,
-  FAN_MIN_ZOOM,
-  FAN_OPEN_PX,
-  FAN_RIM_GAP,
-  FAN_ZOOM_HYSTERESIS,
+  FAN_MAX_SLACK,
+  FAN_OPEN_SLACK,
   markerRadius
 } from '../constants.js';
 
@@ -26,9 +24,6 @@ const TILE_SIZE = 512; // MapLibre's world is 512px wide at zoom 0
 const REACH = 280; // px around the anchor worth considering at all
 const RELAX_STEPS = 90;
 const SETTLE_STEPS = 60; // collisions only, so the final spacing is exact
-const ROOM_PULL = 0.15;
-const ROOM_PULL_STEPS = 20;
-const ROOM_STEPS = 240; // at most; nearly always done in far fewer
 
 const worldCache = new WeakMap();
 
@@ -53,7 +48,7 @@ export function stackOffset(restaurant, zoom) {
   return { x: (restaurant.offsetX || 0) * scale, y: (restaurant.offsetY || 0) * scale };
 }
 
-/** Everything near the anchor, nearest first, at its undisturbed position. */
+/** Everything near the anchor, at its undisturbed position. */
 function neighbours(anchor, restaurants, zoom) {
   const scale = TILE_SIZE * 2 ** zoom;
   const origin = world(anchor);
@@ -69,12 +64,6 @@ function neighbours(anchor, restaurants, zoom) {
     const homeY = trueY + offset.y - originOffset.y;
     found.push({ restaurant, homeX, homeY, x: homeX, y: homeY, distance: Math.hypot(homeX, homeY) });
   }
-  found.sort(
-    (a, b) =>
-      (a.restaurant.id === anchor.id ? -1 : 0) - (b.restaurant.id === anchor.id ? -1 : 0) ||
-      a.distance - b.distance ||
-      String(a.restaurant.id).localeCompare(String(b.restaurant.id))
-  );
   return found;
 }
 
@@ -124,177 +113,67 @@ function separate(members, shifts, gap = FAN_GAP) {
   return members;
 }
 
-const touches = (dot, members) =>
-  members.some((m) => (m.x - dot.homeX) ** 2 + (m.y - dot.homeY) ** 2 < FAN_CLEARANCE ** 2);
+const touches = (dot, members, clearance) =>
+  members.some((m) => (m.x - dot.homeX) ** 2 + (m.y - dot.homeY) ** 2 < clearance ** 2);
 
 /**
- * The fan around `anchor` at `zoom`, or null when nothing there needs one.
+ * The fan around `anchor` at `zoom`, or null when nothing there needs one or there
+ * is too much there for one.
  *
  * A pushed-out dot must not land on somebody else, so whatever it would cover
- * joins the fan too, until the fan has clear ground all round. Only when it is
- * full (FAN_MAX) is anything left underneath, and that is moved out to its edge:
- * no dot is ever covered or hidden. Those, and any they nudge along in turn, are
- * returned as `moved`.
+ * joins the fan too, until the fan has clear ground all round. What decides whether
+ * it opens is therefore how crowded the spot is, not how far in the map is zoomed:
+ * four places in a village open from any distance, while a whole neighbourhood that
+ * would need more than FAN_MAX seats stays shut until you are closer. So an open
+ * fan never covers a dot, and never leaves one out.
  *
  * @param {any} anchor
  * @param {any[]} restaurants
  * @param {number} zoom
- * @param {{ wasOpen?: boolean, keepId?: any, from?: any }} [options] `wasOpen` holds
- *   an open fan until its dots have truly parted; `keepId` always gets a place;
- *   `from` is the layout to carry on from.
+ * @param {{ keepId?: any, from?: any }} [options] `keepId` always gets a place.
+ *   `from` is the open fan to carry on from: it is held until its dots have truly
+ *   parted, or well and truly outgrown it.
  */
-export function layoutFan(anchor, restaurants, zoom, { wasOpen = false, keepId = null, from = null } = {}) {
-  if (zoom < FAN_MIN_ZOOM - (wasOpen ? FAN_ZOOM_HYSTERESIS : 0)) return null;
+export function layoutFan(anchor, restaurants, zoom, { keepId = null, from = null } = {}) {
   const near = neighbours(anchor, restaurants, zoom);
-  if (near[0]?.restaurant.id !== anchor.id || near.length < 2) return null;
-  if (near[1].distance >= (wasOpen ? FAN_GAP : FAN_OPEN_PX)) return null;
+  const isAnchor = (dot) => dot.restaurant.id === anchor.id;
+  if (!near.some(isAnchor)) return null;
+  // Dots shrink as you zoom out, and count as piled up, or in the way, by their size.
+  const radius = markerRadius(zoom);
+  const pile = from ? FAN_GAP : 2 * radius + FAN_OPEN_SLACK;
+  if (!near.some((dot) => dot.distance < pile && !isAnchor(dot))) return null;
+  const clearance = radius + FAN_CLEARANCE;
 
-  const kept = near.find((dot) => dot.restaurant.id === keepId);
-  const seat = (dots) => {
-    const seated = dots.slice(0, FAN_MAX);
-    return !kept || seated.includes(kept) ? seated : [...seated.slice(0, FAN_MAX - 1), kept];
-  };
-  const shifts = new Map();
-  for (const m of from ? [...from.members, ...from.moved] : []) {
-    shifts.set(m.restaurant.id, { x: m.x - m.homeX, y: m.y - m.homeY });
-  }
-  const seatedBefore = new Set(from?.members.map((m) => m.restaurant.id));
-  let members = seat(near.filter((dot) => dot.distance < FAN_GAP || seatedBefore.has(dot.restaurant.id)));
+  const seats = FAN_MAX + (from ? FAN_MAX_SLACK : 0);
+  const shifts = new Map(from?.members.map((m) => [m.restaurant.id, { x: m.x - m.homeX, y: m.y - m.homeY }]));
+  const isKept = (dot) => dot.restaurant.id === keepId;
+  let members = near.filter((dot) => dot.distance < clearance || shifts.has(dot.restaurant.id) || isKept(dot));
+  if (members.length > seats) return null;
+  members.sort(
+    (a, b) =>
+      isAnchor(b) - isAnchor(a) || a.distance - b.distance || String(a.restaurant.id).localeCompare(String(b.restaurant.id))
+  );
   separate(members, shifts);
   // Whoever has got home, with room all round, is no longer part of it.
   members = members.filter(
     (m) =>
-      m.distance < FAN_GAP ||
-      m === kept ||
+      isKept(m) ||
       Math.hypot(m.x - m.homeX, m.y - m.homeY) > 1 ||
       members.some((o) => o !== m && Math.hypot(m.x - o.x, m.y - o.y) < FAN_GAP + 1)
   );
-  while (members.length < FAN_MAX) {
-    const joining = near.filter((dot) => !members.includes(dot) && touches(dot, members));
-    if (!joining.length) break;
-    members = [...members, ...joining.slice(0, FAN_MAX - members.length)];
+  for (;;) {
+    const joining = near.filter((dot) => !members.includes(dot) && touches(dot, members, clearance));
+    if (!joining.length) return members.length > 1 ? { members } : null;
+    members = [...members, ...joining];
+    if (members.length > seats) return null;
     separate(members, shifts);
   }
-
-  if (members.length === FAN_MAX && near.some((dot) => !members.includes(dot) && touches(dot, members))) {
-    // Too many for one fan: it is the nearest ones, whichever joined first. Zooming
-    // never changes which those are, so a pinch does not keep swapping them over.
-    members = seat(near);
-    separate(members, shifts);
-  }
-  const others = near.filter((dot) => !members.includes(dot));
-  for (const dot of others) {
-    dot.x = dot.homeX; // it may have been tried in the fan and left out again
-    dot.y = dot.homeY;
-  }
-  return { members, moved: makeRoom(members, others, shifts, FAN_RIM_GAP * markerRadius(zoom)) };
 }
 
-/** Clear `others` out from under a fan. Each is drawn straight out from the middle
- *  to the fan's edge, and they jostle until no two are closer than `gap`, taking
- *  along any dot already standing there. Returns the ones that had to move. */
-function makeRoom(members, others, shifts, gap) {
-  const under = others.filter((dot) => touches(dot, members));
-  if (!under.length) return [];
-
-  const middle = (values) => (Math.min(...values) + Math.max(...values)) / 2;
-  const cx = middle(members.map((m) => m.x));
-  const cy = middle(members.map((m) => m.y));
-  const pushOut = (dot, i, keepOrder) => {
-    let ux = dot.x - cx;
-    let uy = dot.y - cy;
-    const r = Math.hypot(ux, uy);
-    if (r < 0.5) {
-      ux = Math.cos(i * 2.399963);
-      uy = Math.sin(i * 2.399963);
-    } else {
-      ux /= r;
-      uy /= r;
-    }
-    let edge = 0; // how far out this way is past every fanned dot
-    for (const m of members) edge = Math.max(edge, (m.x - cx) * ux + (m.y - cy) * uy);
-    edge += FAN_CLEARANCE;
-    // Those furthest in land a little further out, rather than all on one line.
-    const to = edge + (keepOrder ? 0.3 * r * Math.max(0, 1 - r / edge) : 0);
-    dot.x = cx + ux * to;
-    dot.y = cy + uy * to;
-  };
-  const targets = new Map();
-  under.forEach((dot, i) => {
-    pushOut(dot, i, true);
-    targets.set(dot, { x: dot.x, y: dot.y });
-    const shift = shifts.get(dot.restaurant.id);
-    if (!shift) return;
-    dot.x = dot.homeX + shift.x;
-    dot.y = dot.homeY + shift.y;
-  });
-  // Dots that are only jostled start from home every time, so they are let go as
-  // soon as nothing pushes them.
-  const moved = new Set(under);
-  const tooClose = (gap - 0.1) ** 2;
-  const onFan = (FAN_CLEARANCE - 0.05) ** 2;
-  // Sorted into squares `gap` wide, so each dot is only checked against the few
-  // around it: this runs on every frame of a pinch.
-  const square = (x, y) => Math.floor(x / gap) * 4096 + Math.floor(y / gap);
-  for (let step = 0; step < ROOM_STEPS; step++) {
-    let busy = step < ROOM_PULL_STEPS;
-    if (busy) {
-      const pull = ROOM_PULL * (1 - step / ROOM_PULL_STEPS);
-      for (const dot of moved) {
-        const target = targets.get(dot);
-        dot.x += ((target?.x ?? dot.homeX) - dot.x) * pull;
-        dot.y += ((target?.y ?? dot.homeY) - dot.y) * pull;
-      }
-    }
-    const squares = new Map();
-    for (const dot of others) {
-      const key = square(dot.x, dot.y);
-      if (squares.has(key)) squares.get(key).push(dot);
-      else squares.set(key, [dot]);
-    }
-    let i = 0;
-    for (const a of moved) {
-      i++;
-      const key = square(a.x, a.y);
-      for (const column of [-4096, 0, 4096]) {
-        for (const row of [-1, 0, 1]) {
-          for (const b of squares.get(key + column + row) ?? []) {
-            if (a === b) continue;
-            const dx = b.x - a.x;
-            const dy = b.y - a.y;
-            const squared = dx * dx + dy * dy;
-            if (squared >= tooClose) continue;
-            const distance = Math.sqrt(squared);
-            const push = (gap - distance) / 2;
-            const ux = distance > 0.01 ? dx / distance : Math.cos(i);
-            const uy = distance > 0.01 ? dy / distance : Math.sin(i);
-            a.x -= ux * push;
-            a.y -= uy * push;
-            b.x += ux * push;
-            b.y += uy * push;
-            moved.add(b);
-            busy = true;
-          }
-        }
-      }
-    }
-    i = 0;
-    for (const dot of moved) {
-      i++;
-      if (!members.some((m) => (m.x - dot.x) ** 2 + (m.y - dot.y) ** 2 < onFan)) continue;
-      pushOut(dot, i, false);
-      busy = true;
-    }
-    if (!busy) break;
-  }
-  return [...moved];
-}
-
-/** Extent of the fan around its anchor, with the dots it moved aside: `pad` px
- *  beyond the dots' centres. */
-export function fanExtent({ members, moved = [] }, pad) {
-  const xs = [...members, ...moved].map((m) => m.x);
-  const ys = [...members, ...moved].map((m) => m.y);
+/** Extent of the fan around its anchor, `pad` px beyond the dots' centres. */
+export function fanExtent(members, pad) {
+  const xs = members.map((m) => m.x);
+  const ys = members.map((m) => m.y);
   return {
     left: Math.min(...xs) - pad,
     right: Math.max(...xs) + pad,
