@@ -166,8 +166,8 @@
      scrolls sideways) and holds still while the map moves behind it. With no sheet
      to stand on it sits above the bottom controls and the attribution.
      It is the details sheet's smaller sibling, 8px above it, so it is cut from the
-     same glass: the sheet's fill, filter and rim, and its corner, which at this
-     height closes into a capsule like the controls. */
+     same glass: the sheet's fill, filter and rim. Its corner stays the small one
+     by choice: a capsule was tried and turned down. */
   .lines-dock {
     position: absolute;
     left: 12px;
@@ -177,8 +177,8 @@
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: 0 20px;
-    border-radius: var(--r-sheet);
+    padding: 0 14px;
+    border-radius: var(--r-menu);
     background: var(--glass-sheet-float);
     -webkit-backdrop-filter: var(--glass-filter-heavy);
     backdrop-filter: var(--glass-filter-heavy);

@@ -324,7 +324,7 @@ src/
   desktop panel sits over the page background and stays near-opaque
   (`--glass-sheet`, 0.93). The docked stations strip is the exception to the blur
   rule: it stands 8px above that sheet and has to read as the same piece of glass, so
-  it takes the sheet's fill, filter, rim and corner. It also lies over the sheet
+  it takes the sheet's fill, filter and rim (its corner stays 14px). It also lies over the sheet
   while that is at rest, because the sheet's upward shadow greyed it, and drops
   beneath when the sheet rises past it (`app.sheetOverStrip`). **Nothing inside the floating sheet may paint an
   opaque fill**: a fill composites on top of the already-composited glass and
