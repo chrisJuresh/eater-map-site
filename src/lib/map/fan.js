@@ -130,16 +130,16 @@ const touches = (dot, members, clearance) =>
  * @param {any} anchor
  * @param {any[]} restaurants
  * @param {number} zoom
- * @param {{ keepId?: any, from?: any }} [options] `keepId` always gets a place.
+ * @param {{ keepId?: any, from?: any, radius?: number }} [options] `keepId` always gets a place.
  *   `from` is the open fan to carry on from: it is held until its dots have truly
  *   parted, or well and truly outgrown it.
+ *   `radius` is how big the dots are drawn there.
  */
-export function layoutFan(anchor, restaurants, zoom, { keepId = null, from = null } = {}) {
+export function layoutFan(anchor, restaurants, zoom, { keepId = null, from = null, radius = markerRadius(zoom) } = {}) {
   const near = neighbours(anchor, restaurants, zoom);
   const isAnchor = (dot) => dot.restaurant.id === anchor.id;
   if (!near.some(isAnchor)) return null;
   // Dots shrink as you zoom out, and count as piled up, or in the way, by their size.
-  const radius = markerRadius(zoom);
   const pile = from ? FAN_GAP : 2 * radius + FAN_OPEN_SLACK;
   if (!near.some((dot) => dot.distance < pile && !isAnchor(dot))) return null;
   const clearance = radius + FAN_CLEARANCE;

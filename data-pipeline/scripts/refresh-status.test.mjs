@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  MONTHLY_CAP, Budget, applyPlace, billingMonth, hoursFromPeriods, matchPlace, queue, refresh, sameName, specialFromCurrent
+  MONTHLY_CAP, Budget, aboutPlace, applyPlace, billingMonth, hoursFromPeriods, matchPlace, queue, refresh, sameName, specialFromCurrent
 } from './refresh-status.mjs';
 
 const NOW = Date.parse('2026-12-21T12:00:00Z');
@@ -127,6 +127,43 @@ describe('applyPlace', () => {
   it('spots a rename: the same listing under another name', () => {
     expect(applyPlace(open, found({ displayName: { text: 'Ember' } }), '2026-12-21').nowCalled).toBe('Ember');
     expect(applyPlace(open, found({ displayName: { text: 'Kiln Soho' } }), '2026-12-21').nowCalled).toBeUndefined();
+  });
+});
+
+describe('aboutPlace', () => {
+  const food = ['restaurant', 'food', 'point_of_interest'];
+  const pounds = (from, to) => ({ startPrice: { currencyCode: 'GBP', units: from }, ...(to ? { endPrice: { currencyCode: 'GBP', units: to } } : {}) });
+
+  it('takes the rating, kind of food, price and description', () => {
+    expect(aboutPlace(found({
+      types: ['thai_restaurant', ...food], primaryType: 'thai_restaurant', primaryTypeDisplayName: { text: 'Thai restaurant' },
+      rating: 4.6, userRatingCount: 765, priceLevel: 'PRICE_LEVEL_MODERATE', priceRange: pounds('20', '30'), editorialSummary: { text: 'Clay pots.' }
+    }))).toEqual({ rating: 4.6, ratings: 765, kind: 'Thai', price: '$$', spend: '£20–30', text: 'Clay pots.' });
+  });
+
+  it('writes a price with no top, and leaves out one it cannot read', () => {
+    expect(aboutPlace({ types: food, priceRange: pounds('100') }).spend).toBe('£100+');
+    expect(aboutPlace({ types: food, priceRange: { startPrice: { currencyCode: 'EUR', units: '10' } } })).toBeNull();
+    expect(aboutPlace({ types: food })).toBeNull();
+  });
+
+  it('looks past a plain "Restaurant" for the cuisine', () => {
+    const plain = { primaryType: 'restaurant', primaryTypeDisplayName: { text: 'Restaurant' } };
+    expect(aboutPlace({ ...plain, types: ['brunch_restaurant', 'middle_eastern_restaurant', ...food] }).kind).toBe('Middle Eastern');
+    expect(aboutPlace({ ...plain, types: food })).toBeNull();
+    expect(aboutPlace({ types: ['coffee_shop', 'food'], primaryType: 'coffee_shop', primaryTypeDisplayName: { text: 'Coffee Shop' } }).kind).toBe('Coffee shop');
+  });
+
+  it('says nothing of a building, or a nursery with the same name', () => {
+    expect(aboutPlace({ types: ['premise', 'street_address'], rating: 5, userRatingCount: 1 })).toBeNull();
+    expect(aboutPlace({ types: ['preschool', 'point_of_interest'], rating: 5, userRatingCount: 9 })).toBeNull();
+  });
+
+  it('is replaced at each check, and dropped once a place has closed for good', () => {
+    const record = { ids: ['k'], name: 'Kiln', googleId: 'G1', google: { rating: 4.1, ratings: 10, text: 'Old.' } };
+    const fresh = found({ types: food, rating: 4.4, userRatingCount: 12 });
+    expect(applyPlace(record, fresh, '2026-12-21').google).toEqual({ rating: 4.4, ratings: 12 });
+    expect(applyPlace(record, { ...fresh, businessStatus: 'CLOSED_PERMANENTLY' }, '2026-12-21').google).toBeUndefined();
   });
 });
 

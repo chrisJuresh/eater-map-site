@@ -65,14 +65,14 @@ src/
                             with a button; the only place a failure is reported
       ZoomControls.svelte   +/− capsule, locate (arrow, blue while tracking), the
                             stations switch and the light/dark switch
-      PriceFilter.svelte    Segmented All/$/$$/$$$/$$$$
+      ListToggle.svelte     Star button: everything, or only the Eater 38; its name
+                            slides out while it is on
       OpenFilter.svelte     "Open now" pill and menu: now / later / any time, and
                             whether closed places are faded or hidden
       StatusIcon.svelte     The icon in lists: clock (closes too soon), moon (closed at
                             this hour), amber ! (for now), cross (for good)
       LinesPopup.svelte     Stations within a walk of the popup's root, each
                             with the lines that serve it
-      RoadmapMenu.svelte    Planned-features menu (bottom right)
       MapCredit.svelte      Protomaps / OpenStreetMap credit: opens for 5s, then folds to an info button
       Sidebar.svelte        Desktop: details OR in-view list; mobile: details
                             bottom sheet
@@ -92,6 +92,11 @@ src/
   ring, shadow and price label follow its radius: there are no detail tiers, since
   a tier is a step every dot on the map takes at once, mid-pinch. Restaurants at
   one address are drawn slightly apart, by an offset that scales with the dot.
+- **The Eater 38 on their own** (`app.eater38`): the only list that can be picked out,
+  so its button is only a star until it is on. It is
+  told apart by having a price, which no other guide gives. While it is on the dots
+  follow `LIST_RADIUS_STOPS`, big enough to find from across the city. Only the 38 change size
+  (`radiusOf`), or switching back would flash thousands of big dots.
 - **Nothing snaps**: anything about a dot that differs from rest (pushed aside by a
   fan, grown by selection) lives in `MarkerRenderer.motion` and
   springs to its target. Change the target and let it travel; do not write a
@@ -121,6 +126,12 @@ src/
   `data-pipeline/scripts/refresh-status.mjs`, which re-checks a few places a day
   against Google. That script must never cost money: read its header before
   touching its caps or its field mask.
+- **What Google Maps says** (rating, kind of food, price, one line of description)
+  comes back with the same calls and sits under `google` in the same record, so it
+  fills in as places are checked. The panel credits it to Google Maps. `priceTier` in
+  `data.js` is Eater's price or else Google's, and is what the list, the panel
+  and search use; the dots, the Eater 38 switch and the list's order use `priceRange`,
+  which must stay Eater's own, because having one is what marks the 38.
 - **Rail overlay**: grey base of every track; National Rail (operator brand
   colours, taken slightly toward grey and white) below TfL lines (their own
   colours), each group over a white casing so crossings are cased off; stations
@@ -313,7 +324,7 @@ src/
   distinct venue; the sheet shows a picker when a dot has more than one.
 - **Map chrome scale**: every floating control uses the `--control-*` tokens in
   `app.css` — `--control-h` (48px: search field, offline chip),
-  `--control-h-sm` (44px, the iOS minimum target: zoom, price filter, roadmap)
+  `--control-h-sm` (44px, the iOS minimum target: zoom, opening filter)
   and one label style (`--control-font` 15px / `--control-weight` 590). Heights
   are set on the element (never derived from padding) so a row stays flush
   whatever it holds, and neighbours (zoom top, results dropdown, attribution)
@@ -332,7 +343,11 @@ src/
   (0.6) over the heavier `--glass-filter-heavy` blur (which carries a brightness
   lift, so a thin fill does not read grey), plus `--glass-rim-strong` — where the
   desktop panel sits over the page background and stays near-opaque
-  (`--glass-sheet`, 0.93). **Nothing inside the floating sheet may paint an
+  (`--glass-sheet`, 0.93). The docked stations strip is the exception to the blur
+  rule: it stands 8px above that sheet and has to read as the same piece of glass, so
+  it takes the sheet's fill, filter and rim (its corner stays 14px). It also lies over the sheet
+  while that is at rest, because the sheet's upward shadow greyed it, and drops
+  beneath when the sheet rises past it (`app.sheetOverStrip`). **Nothing inside the floating sheet may paint an
   opaque fill**: a fill composites on top of the already-composited glass and
   goes white wherever the map is coloured (a scrim over the sea stayed white
   while the sheet went blue). The descriptions fade is therefore a
