@@ -5,6 +5,7 @@
   import { injectAnalytics } from '@vercel/analytics/sveltekit';
   import { injectSpeedInsights } from '@vercel/speed-insights/sveltekit';
   import { setupOfflineWorker } from '$lib/offline/client.js';
+  import { whenMapSettled } from '$lib/settled.js';
 
   let { children } = $props();
 
@@ -28,17 +29,22 @@
     // registration is disabled in svelte.config.js. In dev this actively removes
     // any worker left over from a production build served on the same port,
     // which would otherwise keep answering with its stale cached build.
-    const setup = setupOfflineWorker({
-      dev,
-      version,
-      serviceWorker: 'serviceWorker' in navigator ? navigator.serviceWorker : undefined,
-      cacheStorage: typeof caches !== 'undefined' ? caches : undefined,
-      session: window.sessionStorage,
-      reload: () => window.location.reload(),
-      documentRef: document,
-      windowRef: window,
-      onError: (error) => console.error('Service worker registration failed', error)
-    });
+    // After the map: installing downloads the app a second time, into the cache.
+    const setup = (dev ? Promise.resolve() : whenMapSettled).then(() =>
+      unmounted
+        ? { dispose }
+        : setupOfflineWorker({
+            dev,
+            version,
+            serviceWorker: 'serviceWorker' in navigator ? navigator.serviceWorker : undefined,
+            cacheStorage: typeof caches !== 'undefined' ? caches : undefined,
+            session: window.sessionStorage,
+            reload: () => window.location.reload(),
+            documentRef: document,
+            windowRef: window,
+            onError: (error) => console.error('Service worker registration failed', error)
+          })
+    );
 
     persist();
     setup

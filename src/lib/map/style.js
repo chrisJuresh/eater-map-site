@@ -5,6 +5,7 @@
 
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import { BASEMAP_HANDOFF_ZOOM, ONLINE_TILE_URL } from '../constants.js';
+import { RAIL_LAYER, RAIL_MAX_ZOOM } from './railPacks.js';
 import { isDark, lineColorOnDark, lineColorOnLight, toHex, toRgb } from '../theme.js';
 
 function assetUrl(path) {
@@ -19,11 +20,12 @@ const DARK_LAND = '#23262b';
 const ATTRIBUTION =
   '<a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a> &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
 
-// All rail from the bundled GeoJSON: a navy base of every passenger track
+// All rail, from static/tube-lines.geojson: a navy base of every passenger track
 // (complete coverage), plus colour-coded Tube/DLR/Overground/Elizabeth/rail
 // routes on top. Always visible so the whole network shows even at low zoom
 // (Protomaps omits most rail from low-zoom tiles and never colour-codes it).
-const TUBE_SOURCE = { type: 'geojson', data: '/tube-lines.geojson' };
+// Cut into tiles at build time (see railPacks.js); MapView registers the protocol.
+const TUBE_SOURCE = { type: 'vector', tiles: ['rail://{z}/{x}/{y}'], maxzoom: RAIL_MAX_ZOOM };
 // Where several lines share a track they are drawn as bands side by side rather than
 // stacked, so no line has to show through another. The builder
 // bakes two numbers on each shared feature (data-pipeline/scripts/rail-stack.mjs):
@@ -111,6 +113,7 @@ const railLine = (id, filter, paint) => ({
   id,
   type: 'line',
   source: 'tube',
+  'source-layer': RAIL_LAYER,
   filter,
   layout: { 'line-join': 'round', 'line-cap': 'round' },
   paint
@@ -180,6 +183,7 @@ const stationDotLayer = (dark) => ({
   id: STATION_LAYER,
   type: 'symbol',
   source: 'tube',
+  'source-layer': RAIL_LAYER,
   minzoom: 10,
   filter: ['==', ['get', 'station'], true],
   layout: {
@@ -199,6 +203,7 @@ const stationLabelLayer = (dark) => ({
   id: 'rail-station-labels',
   type: 'symbol',
   source: 'tube',
+  'source-layer': RAIL_LAYER,
   minzoom: 13.5,
   filter: ['==', ['get', 'station'], true],
   layout: {
