@@ -19,7 +19,8 @@
     ONLINE_TILE_URL,
     POPUP_GAP,
     SEARCH_ZOOM,
-    clamp
+    clamp,
+    hasCoordinates
   } from '../constants.js';
   import { buildLocalStyle, buildOnlineStyle, LINE_QUERY_LAYERS, STATION_ICON, STATION_LAYER, stationIcon } from './style.js';
   import { createHoverIntent } from './hoverIntent.js';
@@ -29,9 +30,10 @@
   /**
    * @type {{ app: import('../state.svelte.js').AppState,
    *          initialView?: {zoom:number,lat:number,lon:number} | null,
-   *          onViewChange?: (view: {zoom:number,lat:number,lon:number}) => void }}
+   *          onViewChange?: (view: {zoom:number,lat:number,lon:number}) => void,
+   *          onUserMove?: () => void }}
    */
-  let { app, initialView = null, onViewChange } = $props();
+  let { app, initialView = null, onViewChange, onUserMove } = $props();
 
   let mapEl;
   let map;
@@ -42,6 +44,7 @@
   let locationWatchId = null;
   let homeViewApplied = false;
   let mapWasInteractedWith = false;
+  let touches = 0; // counts them, to tell whether there were any since
   let styleMode = ''; // 'online' | 'local'
   let styleDark = false; // the theme the current style was built for
   let settleFrame = 0;
@@ -150,8 +153,9 @@
       // hands, so the open popups ride rather than re-fit until it ends.
       userMove = Boolean(event.originalEvent);
       if (event.originalEvent) {
-        mapWasInteractedWith = true;
+        interacted();
         keepClear = false;
+        onUserMove?.();
       }
     });
     // The popup is rooted where the tap landed: on the restaurant if one was
@@ -160,6 +164,8 @@
     // selection owns the root. (The popup is pointer-events:none, so it never
     // eats the next tap.)
     map.on('click', (event) => {
+      if (performance.now() - app.menuClosedAt < 500) return; // that press shut a menu
+      interacted();
       const hovered = app.pinnedLines ? null : app.hoverLines;
       hover.clear();
       const action = renderer.activate(event.point, { touch: isTouch(event) });
@@ -300,6 +306,12 @@
     }
     renderer?.schedule();
   });
+
+  // The view is the user's from here: a location that turns up late must not take it.
+  function interacted() {
+    mapWasInteractedWith = true;
+    touches += 1;
+  }
 
   // Settle the in-view list once the camera/filters stop changing. Always
   // re-arm: a pending settle queued before a draw frame would otherwise publish
@@ -494,19 +506,24 @@
 
   export function flyToRestaurant(restaurant, { jump = false } = {}) {
     if (!map || !Number.isFinite(restaurant?.lat) || !Number.isFinite(restaurant?.lon)) return;
-    mapWasInteractedWith = true;
+    interacted();
     homeViewApplied = true;
-    // easeTo, not jumpTo, for the instant case: only the animated moves take an
-    // `offset`, and a zero duration makes easeTo one of them.
     const zoom = Math.max(map.getZoom(), SEARCH_ZOOM);
     const camera = { center: [restaurant.lon, restaurant.lat], zoom, offset: jumpOffset(restaurant, zoom) };
-    if (jump) map.easeTo({ ...camera, duration: 0 });
+    glide(camera, jump);
+  }
+
+  // easeTo, not jumpTo, for the instant case: only the animated moves take an
+  // `offset`, and a zero duration makes easeTo one of them. flyTo turns itself into a
+  // jumpTo for anyone who asked for less motion, which left the dot under the sheet.
+  function glide(camera, instant = false) {
+    if (instant || window.matchMedia('(prefers-reduced-motion: reduce)').matches) map.easeTo({ ...camera, duration: 0 });
     else map.flyTo(camera);
   }
 
   export function flyToPlace(place) {
     if (!map) return;
-    mapWasInteractedWith = true;
+    interacted();
     homeViewApplied = true;
     const bbox = place.boundingbox;
     if (Array.isArray(bbox) && bbox.length === 4) {
@@ -517,7 +534,11 @@
             [west, south],
             [east, north]
           ],
-          { maxZoom: 16, padding: 80, duration: 800 }
+          {
+            maxZoom: 16,
+            padding: app.mobileLayout ? { top: app.topbarBottom + 24, bottom: BOTTOM_CONTROLS * 2, left: 32, right: 32 } : 80,
+            duration: 800
+          }
         );
         return;
       }
@@ -525,8 +546,30 @@
     map.flyTo({ center: [Number(place.lon), Number(place.lat)], zoom: 16 });
   }
 
+  /** Every one of these in view, clear of what floats over the map. */
+  export function flyToAll(restaurants) {
+    const points = restaurants.filter(hasCoordinates);
+    if (!map || !points.length) return;
+    interacted();
+    homeViewApplied = true;
+    const lons = points.map((r) => r.lon);
+    const lats = points.map((r) => r.lat);
+    map.fitBounds(
+      [
+        [Math.min(...lons), Math.min(...lats)],
+        [Math.max(...lons), Math.max(...lats)]
+      ],
+      {
+        maxZoom: SEARCH_ZOOM,
+        padding: { top: app.topbarBottom + 32, bottom: BOTTOM_CONTROLS * (app.mobileLayout ? 2 : 1) + 24, left: 32, right: 64 },
+        duration: 800
+      }
+    );
+  }
+
   export function zoomBy(delta) {
     if (!map) return;
+    interacted();
     // About the selected dot while it is in view, or else the middle of the map
     // you can see: the container's own centre is under the details sheet on a
     // phone, and zooming about it throws the dot you are looking at off the screen.
@@ -556,7 +599,10 @@
 
   function setLocationView(location) {
     if (!location || !mapReady) return;
-    map.flyTo({ center: [location.lon, location.lat], zoom: clamp(LOCATION_ZOOM, map.getMinZoom(), MAX_ZOOM) });
+    // The middle of the map you can see, which an open sheet moves up.
+    const band = freeBand();
+    const offset = app.mapBandBottom ? [0, Math.round((band.top + band.bottom - map.getContainer().clientHeight) / 2)] : [0, 0];
+    glide({ center: [location.lon, location.lat], zoom: clamp(LOCATION_ZOOM, map.getMinZoom(), MAX_ZOOM), offset });
     homeViewApplied = true;
   }
 
@@ -565,7 +611,10 @@
     // (unsupported, denied, timed out) it falls back to the home view.
     if (!navigator.geolocation) {
       app.locationStatus = 'Location unavailable';
-      if (options.restart) returnToHomeView();
+      if (options.restart) {
+        app.notify('This browser can’t share your location');
+        returnToHomeView();
+      }
       return;
     }
     if (app.userLocation) setLocationView(app.userLocation);
@@ -573,6 +622,7 @@
     if (locationWatchId !== null) return;
 
     app.locationStatus = 'Locating';
+    const pressedAt = touches;
     locationWatchId = navigator.geolocation.watchPosition(
       (position) => {
         const firstLocation = !app.userLocation;
@@ -590,8 +640,14 @@
         stopLocationTracking();
         // On the automatic first attempt this only fills an unset view; a
         // deliberate press re-fits the home view even if one is already applied.
-        if (options.restart) returnToHomeView();
-        else applyFallbackHomeView();
+        if (options.restart) {
+          // It can take fifteen seconds to fail. Moved on by then, stay where you are.
+          // Known a moment ago, the map is on it already.
+          const goHome = touches === pressedAt && !app.userLocation;
+          const why = error.code === 1 ? 'Location is off for this site in your browser’s settings.' : 'Couldn’t find your location.';
+          if (goHome || !app.userLocation || error.code === 1) app.notify(goHome ? `${why} Showing all of London.` : why);
+          if (goHome) returnToHomeView();
+        } else applyFallbackHomeView();
       },
       { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
     );

@@ -17,8 +17,16 @@ export class AppState {
 
   // Filters / selection
   query = $state('');
+  /** Which row of the results the arrow keys are on; -1 is the field itself. */
+  activeResult = $state(-1);
+  /** Put away once you have asked to see the matches on the map; typing or going
+   *  back to the field brings the list out again. */
+  resultsHidden = $state(false);
+  findingPlace = $state(false);
   priceFilter = $state('all');
   selected = $state.raw(null);
+  /** Phone only: the details sheet is open to its full height. */
+  sheetExpanded = $state(false);
   /** When you would be eating: 'now' (allowing for the journey), 'later' (at
    *  `plannedAt`), or 'any' to leave opening hours out of it. */
   when = $state('now');
@@ -44,6 +52,13 @@ export class AppState {
   downloadTotal = $state(0);
   canInstall = $state(false);
   showInstallHelp = $state(false);
+
+  /** The one short message over the map: { text, action?: { label, run } }. */
+  notice = $state.raw(null);
+  #noticeTimer = 0;
+  /** When a press outside an open menu closed it. That press was for the menu, so the
+   *  map does not also take it as a tap on whatever is beneath. */
+  menuClosedAt = -Infinity;
 
   // Map-derived UI state
   visibleMarkerCount = $state(0);
@@ -88,10 +103,17 @@ export class AppState {
     return statuses;
   });
   matching = $derived(filterRestaurants(this.restaurants, this.searchText, this.priceFilter));
+  /** …less the closed ones, when those are hidden. */
+  #found = $derived(this.hideClosed ? this.matching.filter((r) => !this.statuses.get(r)?.faded) : this.matching);
   /** What the map and the lists show. The selected restaurant always stays. */
   filtered = $derived.by(() => {
-    if (!this.hideClosed) return this.matching;
-    const shown = this.matching.filter((r) => r === this.selected || !this.statuses.get(r)?.faded);
+    let shown = this.#found;
+    if (this.selected && !shown.includes(this.selected)) {
+      // Closing while you look at it, it keeps its place in the order.
+      shown = this.matching.includes(this.selected)
+        ? this.matching.filter((r) => r === this.selected || !this.statuses.get(r)?.faded)
+        : [...shown, this.selected];
+    }
     // The same restaurants as a minute ago should be the same array: a new one
     // makes the map work out an open fan again.
     const last = this.#lastFiltered;
@@ -101,12 +123,12 @@ export class AppState {
   #lastFiltered = [];
   searchResults = $derived(
     this.searchText
-      ? rankSearchResults(this.filtered, this.searchText, (r) => closedRank(this.statuses.get(r))).slice(0, SEARCH_LIMIT)
+      ? rankSearchResults(this.#found, this.searchText, (r) => closedRank(this.statuses.get(r))).slice(0, SEARCH_LIMIT)
       : []
   );
   // Counts only ever count places you could go to.
   totalCount = $derived(this.restaurants.filter((r) => !['gone', 'paused'].includes(this.statuses.get(r)?.state)).length);
-  matchCount = $derived(this.filtered.filter((r) => !this.statuses.get(r)?.faded).length);
+  matchCount = $derived(this.#found.filter((r) => !this.statuses.get(r)?.faded).length);
   downloadPercent = $derived(
     this.downloadTotal ? Math.min(100, Math.round((this.downloadLoaded / this.downloadTotal) * 100)) : 0
   );
@@ -153,5 +175,13 @@ export class AppState {
 
   closeDetails() {
     this.selected = null;
+  }
+
+  /** Say something in passing. A new message replaces the last; one that offers a
+   *  way out stays long enough to be read and pressed. */
+  notify(text, action = null) {
+    clearTimeout(this.#noticeTimer);
+    this.notice = { text, action };
+    this.#noticeTimer = setTimeout(() => (this.notice = null), action ? 7000 : 4000);
   }
 }

@@ -3,6 +3,20 @@
 
   /** Segmented price filter, in the filters row at the bottom left of the map. */
   let { app } = $props();
+
+  // Few places have a price, so a price can empty the map. Say how many it leaves.
+  function choose(price) {
+    app.priceFilter = price;
+    if (price === 'all') {
+      app.notice = null;
+      return;
+    }
+    const count = app.matchCount;
+    app.notify(`${count === 0 ? 'No' : count.toLocaleString()} ${count === 1 ? 'restaurant' : 'restaurants'} marked ${price}`, {
+      label: 'Show all',
+      run: () => (app.priceFilter = 'all')
+    });
+  }
 </script>
 
 <div class="price-controls" role="group" aria-label="Price filter">
@@ -11,7 +25,8 @@
       type="button"
       class:active={app.priceFilter === price}
       aria-pressed={app.priceFilter === price}
-      onclick={() => (app.priceFilter = price)}
+      onclick={() => choose(price)}
+      aria-label={price === 'all' ? 'Every price' : `Price ${price.length} of 4`}
     >
       {price === 'all' ? 'All' : price}
     </button>
@@ -37,6 +52,7 @@
   }
 
   .price-controls button {
+    position: relative;
     min-width: 44px;
     height: 100%;
     border: 0;
@@ -48,6 +64,14 @@
     color: var(--label);
     background: transparent;
     cursor: pointer;
+    transition: background-color 180ms ease, box-shadow 180ms ease;
+  }
+
+  /* The track is 44px tall and the segments 38, so they take the rest as well. */
+  .price-controls button::after {
+    content: '';
+    position: absolute;
+    inset: -3px 0;
   }
 
   .price-controls button.active {
@@ -72,6 +96,20 @@
 
     .price-controls::-webkit-scrollbar {
       display: none;
+    }
+  }
+
+  /* The smallest phones: the five share what the Roadmap button leaves. */
+  @media (max-width: 374px) {
+    .price-controls {
+      width: calc(100vw - 24px - 84px - 8px);
+    }
+
+    .price-controls button {
+      flex: 1 1 0;
+      min-width: 0;
+      padding: 0;
+      font-size: 14px;
     }
   }
 </style>
