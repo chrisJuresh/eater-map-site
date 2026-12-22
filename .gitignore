@@ -36,6 +36,9 @@ dev-server*.log
 .codex/
 .local-tools/
 
+# Answers from TfL, kept so build-journeys.mjs can be run again without asking twice
+data-pipeline/.cache/
+
 # Every change gets its own worktree under here, so each one is a checkout of this
 # repository inside itself -- a `git add -A` that catches one commits it as a gitlink
 # no clone can resolve. settings.local.json is this machine's permission mode, which
@@ -44,3 +47,6 @@ dev-server*.log
 # file if git puts it there.
 .claude/worktrees/
 .claude/settings.local.json
+
+# Written by scripts/site-data.mjs from the above
+src/lib/generated/

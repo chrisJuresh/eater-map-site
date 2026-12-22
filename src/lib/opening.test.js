@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clockText, holidayCaveat, laterTime, londonClock, londonInput, londonTime, openingStatus, statusText, travelMinutes, weekHours, whenText
+  clockText, holidayCaveat, laterTime, londonClock, londonInput, londonTime, openingStatus, serviceHour, statusText, weekHours, whenText
 } from './opening.js';
 
 // Monday first: shut Monday; lunch and dinner Tue–Thu; late Fri and Sat; Sunday lunch.
@@ -15,8 +15,6 @@ const say = (...args) => {
   const { lead, rest } = statusText(status(...args));
   return rest ? `${lead} · ${rest}` : lead;
 };
-/** A point `km` north of the restaurant. */
-const away = (km) => ({ lat: place.lat + km / 110.574, lon: place.lon });
 
 describe('London time', () => {
   it('keeps to London whatever the season', () => {
@@ -69,29 +67,30 @@ describe('open or closed at this hour', () => {
 });
 
 describe('by the time you get there', () => {
-  it('walks when near and rides when far', () => {
-    expect(travelMinutes(away(0), place)).toBe(0);
-    expect(travelMinutes(away(0.5), place)).toBeLessThan(10);
-    expect(travelMinutes(away(10), place)).toBe(45);
+  it('knows which timetable the trains are running to', () => {
+    expect(serviceHour(londonTime('2026-12-21T09:59'))).toEqual({ hour: 9, dayType: 0 }); // Monday
+    expect(serviceHour(londonTime('2026-12-25T23:00'))).toEqual({ hour: 23, dayType: 0 });
+    expect(serviceHour(londonTime('2026-12-26T00:10'))).toEqual({ hour: 0, dayType: 1 });
+    expect(serviceHour(londonTime('2026-12-27T13:00'))).toEqual({ hour: 13, dayType: 2 });
   });
 
   it('is closed if it shuts on your way', () => {
     // 45 minutes away: open at 14:30, shut at 15:00, there at 15:15.
-    expect(say('2026-12-22T14:30', place, { from: away(10) })).toBe('Closes 15:00 · you’d arrive about 15:15');
-    expect(status('2026-12-22T14:30', place, { from: away(10) }).faded).toBe(true);
+    expect(say('2026-12-22T14:30', place, { journey: 45 })).toBe('Closes 15:00 · you’d arrive about 15:15');
+    expect(status('2026-12-22T14:30', place, { journey: 45 }).faded).toBe(true);
     expect(status('2026-12-22T14:30').faded).toBe(false);
   });
 
   it('is open if it opens on your way', () => {
-    expect(say('2026-12-22T17:00', place, { from: away(10) })).toBe('Open when you arrive · until 22:30');
+    expect(say('2026-12-22T17:00', place, { journey: 45 })).toBe('Open when you arrive · until 22:30');
   });
 
   it('ignores a journey too long to be setting off on', () => {
-    expect(status('2026-12-22T14:00', place, { from: away(300) }).travel).toBe(0);
+    expect(status('2026-12-22T14:00', place, { journey: 900 }).travel).toBe(0);
   });
 
   it('ignores the journey for a time you chose', () => {
-    const then = status('2026-12-22T09:00', place, { at: londonTime('2026-12-25T19:00'), from: away(10) });
+    const then = status('2026-12-22T09:00', place, { at: londonTime('2026-12-25T19:00'), journey: 45 });
     expect(then).toMatchObject({ state: 'open', travel: 0 });
     expect(statusText(then)).toEqual({ lead: 'Open then', rest: 'until 01:00' });
   });

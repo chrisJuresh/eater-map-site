@@ -98,7 +98,8 @@
         {:else if app.when === 'later'}
           Places that are closed then are {shown}.
         {:else if app.origin}
-          Places that will be closed by the time you get there are {shown}.
+          Places that will be closed by the time you get there, on foot or by public transport, are {shown}.
+          Journey times powered by <a href="https://tfl.gov.uk/info-for/open-data-users/" target="_blank" rel="noreferrer">TfL Open Data</a>.
         {:else}
           Closed places are {shown}. Turn on location to allow for your journey too.
         {/if}
@@ -247,6 +248,10 @@
 
   .switch:checked::after {
     transform: translateX(20px);
+  }
+
+  .menu a {
+    color: inherit;
   }
 
   .menu p {

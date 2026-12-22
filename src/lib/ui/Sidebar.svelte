@@ -18,7 +18,12 @@
   let leaveTimer = 0;
   let leaving = $state.raw(null);
   const selected = $derived(app.selected ?? leaving);
-  const googleMapsUrl = $derived(selected ? getGoogleMapsUrl(selected) : '');
+  // Its descriptions and links can land while it is open, on the same object.
+  const details = $derived.by(() => {
+    app.detailed;
+    return selected && { ...selected };
+  });
+  const googleMapsUrl = $derived(details ? getGoogleMapsUrl(details) : '');
   const citymapperUrl = $derived(selected ? getCitymapperUrl(selected, app.userLocation, app.isAndroid) : '');
 
   // ---- In-view list ------------------------------------------------------------
@@ -58,16 +63,16 @@
   const namePost = $derived(selected?.namePost || ''); // " Bar & Restaurant"
 
   // ---- What Google Maps says of it ------------------------------------------------
-  const google = $derived(selected?.google);
-  const price = $derived(selected ? [priceTier(selected), google?.spend].filter(Boolean).join(' ') : '');
+  const google = $derived(details?.google);
+  const price = $derived(selected ? priceTier(selected) : '');
 
   // ---- Descriptions (already sorted in the data: 38-best first, then longest) ---
   // Google's one line comes after Eater's, and always says whose it is.
   const descriptions = $derived([
-    ...(selected?.descriptions?.length
-      ? selected.descriptions
-      : selected?.description
-        ? [{ text: selected.description, pageTitle: selected.pageTitle, entryUrl: selected.entryUrl }]
+    ...(details?.descriptions?.length
+      ? details.descriptions
+      : details?.description
+        ? [{ text: details.description, pageTitle: details.pageTitle, entryUrl: details.entryUrl }]
         : []),
     ...(google?.text ? [{ text: google.text, pageTitle: 'Google Maps', entryUrl: googleMapsUrl, google: true }] : [])
   ]);
@@ -76,20 +81,20 @@
   const guideLinks = $derived.by(() => {
     const out = [];
     const seen = new Set();
-    for (const s of selected?.sources || []) {
+    for (const s of details?.sources || []) {
       if (!s.entryUrl || seen.has(s.entryUrl)) continue;
       seen.add(s.entryUrl);
       out.push(s);
     }
-    if (!out.length && selected?.entryUrl) out.push({ pageTitle: selected.pageTitle, entryUrl: selected.entryUrl });
+    if (!out.length && details?.entryUrl) out.push({ pageTitle: details.pageTitle, entryUrl: details.entryUrl });
     return out;
   });
   const websiteUrls = $derived(
-    selected?.websiteUrls?.length ? selected.websiteUrls : selected?.websiteUrl ? [selected.websiteUrl] : []
+    details?.websiteUrls?.length ? details.websiteUrls : details?.websiteUrl ? [details.websiteUrl] : []
   );
-  const phones = $derived(selected?.phones?.length ? selected.phones : selected?.phone ? [selected.phone] : []);
+  const phones = $derived(details?.phones?.length ? details.phones : details?.phone ? [details.phone] : []);
   // Named, not bare links: two restaurants in one hotel can share a dot.
-  const bookings = $derived(selected?.closed === 'permanent' ? [] : selected?.bookings || []);
+  const bookings = $derived(details?.closed === 'permanent' ? [] : details?.bookings || []);
   const guideCount = $derived(guideLinks.length);
 
   let sheetEl = $state(null);
@@ -380,8 +385,8 @@
         >
       {/if}
       {#if google?.kind}<span>{google.kind}</span>{/if}
-      {#if price}<span class="whole">{price}</span>{/if}
-      {#if google?.rating || google?.kind || google?.price}<span class="credit" translate="no">Google Maps</span>{/if}
+      {#if price}<span>{price}</span>{/if}
+      {#if google?.spend}<span class="whole">{google.spend}</span>{/if}
       {#if selected.openFor}<span>{selected.openFor}</span>{/if}
     </div>
     </div>
@@ -760,17 +765,12 @@
     font-weight: 400;
   }
 
-  .meta-row .whole,
-  .meta-row .credit {
+  .meta-row .whole {
     white-space: nowrap;
   }
 
   .star {
     color: var(--orange);
-  }
-
-  .meta-row .credit {
-    font-size: 13px;
   }
 
   .meta-row > span + span::before {
@@ -1463,9 +1463,11 @@
     }
 
     /* Above the grabber's target, which reaches down over this line. */
+    /* Nothing above: that strip is the grabber's, and a tap there opened the guide. */
     .eyebrow a {
       position: relative;
       z-index: 1;
+      padding-top: 0;
     }
 
     .details-panel h1 {
