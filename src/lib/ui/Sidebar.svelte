@@ -381,7 +381,6 @@
       {/if}
       {#if google?.kind}<span>{google.kind}</span>{/if}
       {#if price}<span class="whole">{price}</span>{/if}
-      {#if google?.rating || google?.kind || google?.price}<span class="credit" translate="no">Google Maps</span>{/if}
       {#if selected.openFor}<span>{selected.openFor}</span>{/if}
     </div>
     </div>
@@ -760,17 +759,12 @@
     font-weight: 400;
   }
 
-  .meta-row .whole,
-  .meta-row .credit {
+  .meta-row .whole {
     white-space: nowrap;
   }
 
   .star {
     color: var(--orange);
-  }
-
-  .meta-row .credit {
-    font-size: 13px;
   }
 
   .meta-row > span + span::before {
@@ -1463,9 +1457,11 @@
     }
 
     /* Above the grabber's target, which reaches down over this line. */
+    /* Nothing above: that strip is the grabber's, and a tap there opened the guide. */
     .eyebrow a {
       position: relative;
       z-index: 1;
+      padding-top: 0;
     }
 
     .details-panel h1 {
