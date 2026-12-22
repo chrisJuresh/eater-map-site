@@ -128,7 +128,7 @@ src/
   touching its caps or its field mask.
 - **What Google Maps says** (rating, kind of food, price, one line of description)
   comes back with the same calls and sits under `google` in the same record, so it
-  fills in as places are checked. The panel credits it to Google Maps. `priceTier` in
+  fills in as places are checked. The description is credited to Google Maps. `priceTier` in
   `data.js` is Eater's price or else Google's, and is what the list, the panel
   and search use; the dots, the Eater 38 switch and the list's order use `priceRange`,
   which must stay Eater's own, because having one is what marks the 38.
