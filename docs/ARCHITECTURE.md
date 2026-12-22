@@ -375,7 +375,11 @@ src/
 
 `?r=<restaurant id>` selects (and, without a hash, jumps to) a restaurant;
 `#zoom/lat/lon` restores the camera. Both written with SvelteKit
-`replaceState` — shareable, offline-safe, no history spam.
+`replaceState` — shareable, offline-safe, no history spam. The one exception: on a
+phone, opening the details adds a single entry, so that Back closes them instead of
+leaving the app. Choosing another restaurant replaces that entry, and closing the sheet
+by hand goes back over it. A restaurant opened by a shared link adds none: Back returns
+to wherever the link was.
 
 ## Tests
 
