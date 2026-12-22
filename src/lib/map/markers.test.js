@@ -164,6 +164,34 @@ describe('within a travel time', () => {
     expect(renderer.edge).toBe(60);
   });
 
+  it('goes on out to the furthest place, and comes in from it, in one wave', () => {
+    const places = Array.from({ length: 40 }, (_, i) => at(`p${i}`, i * 8));
+    const { view, renderer, run } = setup(places);
+    view.journeys = new Map(places.map((r, i) => [r, { minutes: 3 + i * 5 }])); // to 198 minutes
+    renderer.lastVisible = places; // as if drawn
+    run();
+    const nearness = () => places.map((r) => renderer.nearnessOf(r));
+    const sweep = () => {
+      let last = nearness();
+      let frames = 0;
+      for (let more = true; more; frames += 1) {
+        if (frames > 400) throw new Error('never came to rest');
+        more = run(1);
+        const now = nearness();
+        // Never more than a few part way or changing at once, and always the nearest first.
+        expect(now.filter((n, i) => Math.abs(n - last[i]) > 0.01).length).toBeLessThanOrEqual(5);
+        expect(now.every((n, i) => !i || n <= now[i - 1])).toBe(true);
+        expect(Math.max(...now.map((n, i) => Math.abs(n - last[i])))).toBeLessThan(0.6);
+        last = now;
+      }
+      return last;
+    };
+    view.within = 90;
+    expect(sweep()).toEqual(places.map((_, i) => Number(3 + i * 5 <= 90)));
+    view.within = null;
+    expect(sweep()).toEqual(places.map(() => 1));
+  });
+
   it('leaves the restaurant you have opened alone', () => {
     const { view, renderer, select, far, placed } = setupWithin();
     view.within = 30;

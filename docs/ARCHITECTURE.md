@@ -37,6 +37,7 @@ src/
     data.js               load/annotate/filter restaurants (pure, tested)
     opening.js            Will it be open when you get there? Hours, closures and
                           the words for them (pure, tested)
+    reachCurve.js         The line on the travel time dial
     journey.js            How long it takes to get there: a search of London's rail
                           and buses, on the device, for every restaurant at once (tested)
     service.js            TfL's line status: which lines are shut or delayed now (tested)
@@ -79,8 +80,8 @@ src/
                             stations switch and the light/dark switch
       ListToggle.svelte     Star button: everything, or only the Eater 38; its name
                             slides out while it is on
-      TravelFilter.svelte   Places within a travel time of you: a round button that opens
-                            out to say the time, and a menu with its slider
+      TravelFilter.svelte   Places within a travel time of you: a round button with the
+                            time in it, and the dial it opens over the bottom row
       JourneyTime.svelte    "🚆 34 min" on a restaurant, opposite its opening hours
       OpenFilter.svelte     "Open now" pill and menu: now / later / any time, and
                             whether closed places are faded or hidden
@@ -144,9 +145,15 @@ src/
   on the lowest layer, so what you can reach stands out as an island around you without
   anything being recoloured or added. Smaller than a closed dot, which is grey: the two
   must not be taken for each other. `MarkerRenderer.edge` is the travel time in force,
-  one number easing to the one chosen (or past the end of the slider for off), and
-  each dot's size follows from how far it is from that edge, so dragging the slider
+  one number easing to the one chosen (or past the furthest dot in sight for off), and
+  each dot's size follows from how far it is from that edge, so pulling the dial
   sweeps the edge across the map. Search and the in-view list put the reachable first.
+- **The line on the travel time dial** (`reachCurve.js`) is the running total of places in
+  reach, so it never falls. It is scaled to the longest time that can be chosen, by square
+  root: from Grays there is one place within half an hour and fifteen hundred within an
+  hour and a half, and to plain scale the first hour would lie flat. With nothing in reach there is no line and the dot is grey, so none and one look
+  different without a false step at the first. The counts written on it are exact. The
+  last mark, "Any", is the filter off. Judge changes to it from the edge of London too.
 - **Journey times** (`journey.js`): the quickest of walking, any bus, and any train, with
   changes between them. Never driving. One search of `static/journeys.json` from where
   you are gives every station and bus stop, then every restaurant is the best of those

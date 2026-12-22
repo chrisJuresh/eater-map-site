@@ -53,8 +53,8 @@ import {
   MARKER_PADDING,
   SELECTED_MARKER_RADIUS,
   SELECTED_RING,
-  WITHIN_MAX,
   WITHIN_SWEEP_BAND,
+  WITHIN_SWEEP_PACE,
   WITHIN_SWEEP_RATE,
   clamp,
   halfGrey,
@@ -291,8 +291,8 @@ export function clusterRaised(markers, reach = RAISED_REACH) {
   return clusters;
 }
 
-/** Minutes: past the slider's end, where the edge waits while no time is asked for. */
-const EVERYWHERE = WITHIN_MAX + 15;
+/** Minutes: where the edge waits while no time is asked for. */
+const EVERYWHERE = Infinity;
 
 const RESTING = { x: 0, y: 0, open: 0, active: 0 };
 
@@ -326,6 +326,8 @@ export class MarkerRenderer {
     this.nameSizes = new Map();
     /** Minutes away the edge of the travel time is now; at EVERYWHERE there is none. */
     this.edge = EVERYWHERE;
+    /** …and where it is going: on its way to EVERYWHERE, just past the furthest dot in sight. */
+    this.edgeGoal = EVERYWHERE;
     this.lastTick = 0;
     this.painter = null;
     /** What `paint` puts on the map, worked out by `prepare`, and what from. */
@@ -479,10 +481,7 @@ export class MarkerRenderer {
     if (Math.abs(grown - this.grown) < 0.01) this.grown = grown;
     else moving = true;
     if (this.stepNames(fade)) moving = true;
-    const edge = this.view.within ?? EVERYWHERE;
-    this.edge += (edge - this.edge) * (instant ? 1 : 1 - Math.exp(-WITHIN_SWEEP_RATE * seconds));
-    if (Math.abs(edge - this.edge) < 0.2) this.edge = edge;
-    else moving = true;
+    if (this.stepEdge(seconds, instant)) moving = true;
     for (const [id, dot] of this.motion) {
       const target = targets.get(id) ?? RESTING;
       if (instant) {
@@ -633,6 +632,28 @@ export class MarkerRenderer {
     return lookOf(this.statusOf(restaurant), restaurant, this.view.anyTime);
   }
 
+  /** Move the edge of the travel time towards the one asked for. True while it is still
+   *  going. Out to everywhere, it has to pass over each dot in sight on the way, and back
+   *  in it starts from the furthest of them, or the ones beyond it would change at once. */
+  stepEdge(seconds, instant) {
+    const within = this.view.within ?? null;
+    if (within === null && this.edge === EVERYWHERE) return false;
+    let furthest = 0;
+    if (within === null || this.edge === EVERYWHERE) {
+      for (const restaurant of this.lastVisible) {
+        const minutes = this.view.journeys?.get(restaurant)?.minutes;
+        if (minutes > furthest && minutes < Infinity) furthest = minutes;
+      }
+    }
+    if (this.edge === EVERYWHERE) this.edge = Math.max(within, furthest + WITHIN_SWEEP_BAND);
+    this.edgeGoal = within ?? Math.max(this.edge, furthest + WITHIN_SWEEP_BAND);
+    const most = WITHIN_SWEEP_PACE * seconds;
+    this.edge += clamp((this.edgeGoal - this.edge) * (1 - Math.exp(-WITHIN_SWEEP_RATE * seconds)), -most, most);
+    if (!instant && Math.abs(this.edgeGoal - this.edge) >= 0.2) return true;
+    this.edge = within ?? EVERYWHERE;
+    return false;
+  }
+
   /** Further off than the travel time asked for, if one is. */
   isFar(restaurant) {
     const { within, journeys } = this.view;
@@ -644,7 +665,7 @@ export class MarkerRenderer {
   nearnessOf(restaurant) {
     if (this.edge === EVERYWHERE) return 1;
     const minutes = this.view.journeys?.get(restaurant)?.minutes ?? Infinity;
-    const band = Math.min(WITHIN_SWEEP_BAND, Math.abs((this.view.within ?? EVERYWHERE) - this.edge));
+    const band = Math.min(WITHIN_SWEEP_BAND, Math.abs(this.edgeGoal - this.edge));
     return band ? clamp((this.edge - minutes) / band + 0.5, 0, 1) : Number(minutes <= this.edge);
   }
 

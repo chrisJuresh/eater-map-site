@@ -47,6 +47,8 @@ export class AppState {
   /** Bring out the places within this many minutes of you, and quieten the rest. */
   withinOn = $state(false);
   withinMinutes = $state(WITHIN_START);
+  /** Its dial is open, over the bottom row. */
+  reachOpen = $state(false);
 
   // Connectivity / environment
   dark = $state(isDark());
@@ -140,8 +142,13 @@ export class AppState {
   isFar(restaurant) {
     return this.within !== null && !(this.journeys.get(restaurant)?.minutes <= this.within);
   }
-  /** Places you could go to in that time. */
-  withinCount = $derived(this.within === null ? 0 : this.#found.filter((r) => !this.statuses.get(r)?.faded && !this.isFar(r)).length);
+  /** How far off each of the places you could go to is, in minutes. */
+  minutesAway = $derived(
+    this.journeysKnown ? this.#found.filter((r) => !this.statuses.get(r)?.faded).map((r) => this.journeys.get(r)?.minutes ?? Infinity) : null
+  );
+  countWithin(minutes) {
+    return this.minutesAway?.filter((away) => away <= minutes).length ?? null;
+  }
   /** Restaurant → its opening status for the time and place in question. */
   statuses = $derived.by(() => {
     const at = this.when === 'later' ? this.plannedAt : null;
