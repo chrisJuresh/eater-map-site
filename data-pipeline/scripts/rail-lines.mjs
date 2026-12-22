@@ -4,6 +4,13 @@
 // works out which of them serve each station — both must agree, so the tables
 // live here rather than in either script.
 
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const CACHE = join(dirname(fileURLToPath(import.meta.url)), '..', '.cache', 'osm');
+
 // south,west,north,east — Greater London.
 export const S = 51.26,
   W = -0.55,
@@ -11,35 +18,33 @@ export const S = 51.26,
   E = 0.3;
 export const BBOX = `${S},${W},${N},${E}`;
 
-export const NATIONAL_RAIL_COLOR = '#41476b'; // navy base for every track
-export const CABLE_CAR_COLOR = '#e21836';
+export const CABLE_CAR = { name: 'IFS Cloud Cable Car', color: '#e21836', tfl: true };
 
-// TfL line colours, matched against the LINE NAME (e.g. "Central line"). These
-// are drawn on top of National Rail. Specific keys precede general.
+// TfL's lines: what the route's NAME must contain, then what we call it and its colour.
+// Specific keys precede general.
 const LINE_RULES = [
-  ['lioness', '#EF9600'],
-  ['mildmay', '#2774AE'],
-  ['windrush', '#D22730'],
-  ['weaver', '#893B67'],
-  ['suffragette', '#5BA763'],
-  ['liberty', '#606667'],
-  ['elizabeth', '#6950A1'],
-  ['docklands', '#00A4A7'],
-  ['dlr', '#00A4A7'],
-  ['tramlink', '#84B817'],
-  ['tram', '#84B817'],
-  ['hammersmith', '#F3A9BB'],
-  ['waterloo & city', '#95CDBA'],
-  ['waterloo and city', '#95CDBA'],
-  ['bakerloo', '#B36305'],
-  ['central', '#E32017'],
-  ['circle', '#FFD300'],
-  ['district', '#00782A'],
-  ['jubilee', '#A0A5A9'],
-  ['metropolitan', '#9B0056'],
-  ['piccadilly', '#003688'],
-  ['victoria', '#0098D4'],
-  ['northern', '#000000']
+  ['lioness', 'Lioness line', '#EF9600'],
+  ['mildmay', 'Mildmay line', '#2774AE'],
+  ['windrush', 'Windrush line', '#D22730'],
+  ['weaver', 'Weaver line', '#893B67'],
+  ['suffragette', 'Suffragette line', '#5BA763'],
+  ['liberty', 'Liberty line', '#606667'],
+  ['elizabeth', 'Elizabeth line', '#6950A1'],
+  ['docklands', 'DLR', '#00A4A7'],
+  ['dlr', 'DLR', '#00A4A7'],
+  ['tram', 'London Trams', '#84B817'],
+  ['hammersmith', 'Hammersmith & City line', '#F3A9BB'],
+  ['waterloo & city', 'Waterloo & City line', '#95CDBA'],
+  ['waterloo and city', 'Waterloo & City line', '#95CDBA'],
+  ['bakerloo', 'Bakerloo line', '#B36305'],
+  ['central', 'Central line', '#E32017'],
+  ['circle', 'Circle line', '#FFD300'],
+  ['district', 'District line', '#00782A'],
+  ['jubilee', 'Jubilee line', '#A0A5A9'],
+  ['metropolitan', 'Metropolitan line', '#9B0056'],
+  ['piccadilly', 'Piccadilly line', '#003688'],
+  ['victoria', 'Victoria line', '#0098D4'],
+  ['northern', 'Northern line', '#000000']
 ];
 
 // A TfL line identified by its route NAME, for lines whose operator/network tags
@@ -51,35 +56,39 @@ const LINE_RULES = [
 const TFL_LINE_NAME =
   /^(elizabeth|lioness|mildmay|windrush|weaver|suffragette|liberty)\s+line\b|^(london overground|docklands light rail)/;
 
-// National Rail operator brand colours, matched against the OPERATOR/NETWORK tag
-// (route names carry destination city names, which would collide with tube line
-// names, so we never match National Rail by name).
+// National Rail: who runs it. Matched against the brand first, because one company runs
+// Thameslink, Southern, Great Northern and the Gatwick Express, and they are four
+// different trains to anyone catching one. Then whatever comes before the colon in the
+// route's name, then the operator. The rest of a name is destinations, which collide with
+// tube lines, so it is never looked at.
 const OPERATOR_RULES = [
-  ['thameslink', '#FF5AA4'],
-  ['gatwick express', '#EA1D22'],
-  ['heathrow express', '#532E63'],
-  ['southeastern', '#189CD5'],
-  ['southern', '#8CC63E'],
-  ['south western', '#24398C'],
-  ['great western', '#0A493E'],
-  ['greater anglia', '#D70428'],
-  ['c2c', '#B7007C'],
-  ['chiltern', '#00A1DE'],
-  ['great northern', '#0072A8'],
-  ['london north western', '#00BF6F'],
-  ['london north eastern', '#D70E35'],
-  ['avanti', '#004354'],
-  ['crosscountry', '#660F21'],
-  ['cross country', '#660F21'],
-  ['east midlands', '#6E2C6B'],
-  ['west midlands', '#FF8300'],
-  ['transpennine', '#1E90FF'],
-  ['scotrail', '#1E467D'],
-  ['eurostar', '#003DA5'],
-  ['lumo', '#2D2D6E'],
-  ['grand central', '#1D1D1B'],
-  ['hull trains', '#E4308F']
+  ['gatwick express', 'Gatwick Express', '#EA1D22'],
+  ['heathrow express', 'Heathrow Express', '#B5509C'],
+  ['great northern', 'Great Northern', '#0072A8'],
+  ['south eastern', 'Southeastern', '#189CD5'],
+  ['southeastern', 'Southeastern', '#189CD5'],
+  ['southern', 'Southern', '#8CC63E'],
+  ['thameslink', 'Thameslink', '#FF5AA4'],
+  ['south western', 'South Western Railway', '#24398C'],
+  ['great western', 'Great Western Railway', '#0A493E'],
+  ['greater anglia', 'Greater Anglia', '#D70428'],
+  ['stansted express', 'Greater Anglia', '#D70428'],
+  ['c2c', 'c2c', '#B7007C'],
+  ['chiltern', 'Chiltern Railways', '#00A1DE'],
+  ['london northwestern', 'London Northwestern Railway', '#00BF6F'],
+  ['london north eastern', 'LNER', '#D70E35'],
+  ['avanti', 'Avanti West Coast', '#004354'],
+  ['crosscountry', 'CrossCountry', '#660F21'],
+  ['east midlands', 'East Midlands Railway', '#6E2C6B'],
+  ['west midlands', 'West Midlands Railway', '#FF8300'],
+  ['eurostar', 'Eurostar', '#003DA5'],
+  ['lumo', 'Lumo', '#2D2D6E'],
+  ['grand central', 'Grand Central', '#1D1D1B'],
+  ['hull trains', 'Hull Trains', '#E4308F']
 ];
+
+// Routes that no train you could catch runs along, and one left behind by its operator.
+const NOT_A_SERVICE = /sidings|heritage|virgin trains/i;
 
 // All passenger route relations (no colour filter — we colour by operator).
 export const ROUTES_QUERY = `[out:json][timeout:180];
@@ -94,37 +103,44 @@ const ENDPOINTS = [
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// These servers are shared and often full. A full one may answer 200 with a page of HTML,
+// or with a `remark` and half the data. Answers are kept in data-pipeline/.cache/osm, as
+// both builders ask for the routes (80 MB); delete that folder for fresh ones.
 export async function overpass(query) {
+  const file = join(CACHE, `${createHash('sha1').update(query).digest('hex').slice(0, 12)}.json`);
+  if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
   let lastErr;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     for (const url of ENDPOINTS) {
       try {
         const res = await fetch(url, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'User-Agent': 'eater-map-site tube builder (personal project)'
-          },
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'rail-map-builder/1.0' },
           body: 'data=' + encodeURIComponent(query)
         });
         if (!res.ok) throw new Error(`${url} -> ${res.status}`);
-        return await res.json();
+        const answer = await res.json();
+        if (answer.remark) throw new Error(`${url} -> ${answer.remark}`);
+        mkdirSync(CACHE, { recursive: true });
+        writeFileSync(file, JSON.stringify(answer));
+        return answer;
       } catch (err) {
         console.warn('Overpass failed:', err.message);
         lastErr = err;
-        await sleep(4000);
       }
     }
+    await sleep(8000 * 2 ** attempt);
   }
   throw lastErr;
 }
 
-// Resolve a route relation to a colour. TfL lines match by line name; National
-// Rail matches by operator/network (never by name — destination cities collide
-// with tube line names). Returns null for unknown operators (shown by the base).
+/** The line a route relation belongs to, { name, color, tfl }, or null for one that is
+ *  not drawn (sleepers, heritage railways, airport shuttles, ways with no operator). */
 export function resolveLine(tags, route) {
+  if (NOT_A_SERVICE.test(`${tags.name} ${tags.railway} ${tags.operator}`)) return null;
   const op = `${tags.operator || ''} ${tags.network || ''}`.toLowerCase();
-  const lineName = (tags.name || tags.ref || '').toLowerCase().split(':')[0].trim();
+  const [before, ...after] = (tags.name || tags.ref || '').toLowerCase().split(':');
+  const lineName = before.trim();
   const isTfl =
     route === 'subway' ||
     route === 'light_rail' ||
@@ -133,19 +149,16 @@ export function resolveLine(tags, route) {
     /overground|underground|elizabeth|docklands|tramlink|\bdlr\b|transport for london|\btfl\b/.test(op) ||
     TFL_LINE_NAME.test(lineName);
 
-  const pick = (color, tfl) => ({ color, tfl });
-
-  if (isTfl) {
-    for (const [needle, color] of LINE_RULES) if (lineName.includes(needle)) return pick(color, true);
-    return null;
+  const find = (rules, text, tfl) => {
+    const rule = rules.find(([needle]) => text.includes(needle));
+    return rule ? { name: rule[1], color: rule[2], tfl } : null;
+  };
+  if (isTfl) return find(LINE_RULES, lineName, true);
+  // The one Great Western route with neither brand nor operator.
+  if (lineName === 'paddington - greenford') return find(OPERATOR_RULES, 'great western', false);
+  for (const text of [tags.brand || '', after.length ? lineName : '', op]) {
+    const line = find(OPERATOR_RULES, text.toLowerCase(), false);
+    if (line) return line;
   }
-  for (const [needle, color] of OPERATOR_RULES) if (op.includes(needle)) return pick(color, false);
   return null;
-}
-
-// The label a route is drawn/listed under: the line name for TfL, the operator
-// for National Rail (whose route names are destination pairs).
-export function routeLabel(tags, tfl) {
-  const name = tags?.name || tags?.ref || '';
-  return tfl ? name.split(':')[0].trim() : tags?.operator || name.split(':')[0].trim();
 }

@@ -9,7 +9,7 @@
   import { AppState } from '$lib/state.svelte.js';
   import MapView from '$lib/map/MapView.svelte';
   import ZoomControls from '$lib/ui/ZoomControls.svelte';
-  import { RAIL_BASE_OPACITY_STOPS, RAIL_OPACITY_STOPS, setRailOpacityScale } from '$lib/map/style.js';
+  import { RAIL_OPACITY_STOPS, setRailOpacityScale } from '$lib/map/style.js';
 
   const DEV = import.meta.env.DEV;
 
@@ -81,7 +81,6 @@
   }
 
   const lineEffective = $derived(Math.min(1, lerp(zoom, RAIL_OPACITY_STOPS) * scale));
-  const baseEffective = $derived(Math.min(1, lerp(zoom, RAIL_BASE_OPACITY_STOPS) * scale));
 </script>
 
 <svelte:head>
@@ -108,7 +107,6 @@
 
         <dl class="readout">
           <div><dt>lines</dt><dd>{lineEffective.toFixed(3)}</dd></div>
-          <div><dt>base</dt><dd>{baseEffective.toFixed(3)}</dd></div>
         </dl>
         <p class="hint">
           Effective at this zoom. 100% is what <code>style.js</code> ships; the slider can

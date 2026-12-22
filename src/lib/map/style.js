@@ -20,77 +20,51 @@ const DARK_LAND = '#23262b';
 const ATTRIBUTION =
   '<a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a> &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
 
-// All rail, from static/tube-lines.geojson: a navy base of every passenger track
-// (complete coverage), plus colour-coded Tube/DLR/Overground/Elizabeth/rail
-// routes on top. Always visible so the whole network shows even at low zoom
-// (Protomaps omits most rail from low-zoom tiles and never colour-codes it).
+// Every line that takes you into London, from static/tube-lines.geojson (Protomaps omits
+// most rail from low-zoom tiles and never colour-codes it). Each is drawn once, however
+// many tracks it has, and lines that run together lie side by side as bands of one stroke.
+// The builder (data-pipeline/scripts/rail-network.mjs) bakes in, where it applies:
+//   n     how many lines share the corridor
+//   oi    which band this one is, counted in band widths right of the centre
+//   over  a TfL line runs here, so the corridor is drawn over those without one
 // Cut into tiles at build time (see railPacks.js); MapView registers the protocol.
 const TUBE_SOURCE = { type: 'vector', tiles: ['rail://{z}/{x}/{y}'], maxzoom: RAIL_MAX_ZOOM };
-// Where several lines share a track they are drawn as bands side by side rather than
-// stacked, so no line has to show through another. The builder
-// bakes two numbers on each shared feature (data-pipeline/scripts/rail-stack.mjs):
-// `wf` is that line's 1/N share of the full width, and `oi` is which band it is,
-// counted in band widths out from the track centre. Both are absent on the vast
-// majority of the network, which is a single line running full width down the
-// middle.
-//
-// A band never goes below MIN_BAND: at low zoom the whole stroke is only a pixel
-// or two, and a quarter of that renders as a smear the colour cannot be read from
-// — the point of the split is lost exactly where the most lines are sharing. Under
-// that floor the stack widens instead of each band thinning, which is why the
-// offset is measured in bands rather than baked as a fraction of the stroke. The
-// floor is keyed off `wf`, so a line running alone keeps its tuned width.
+// Bands share the width a line alone would have, down to MIN_BAND, where a colour stops
+// being readable. Under that the stroke widens instead.
 const RAIL_ZOOMS = [6, 8, 10, 13, 16];
-const MIN_BAND = [0.8, 1.05, 1.25, 1.25, 1.25];
-const BAND_WIDTH = ['coalesce', ['get', 'wf'], 1];
+const RAIL_WIDTHS = [1, 1.4, 2.1, 3.2, 5];
+const RAIL_CASING = [0.35, 0.55, 0.8, 1.1, 1.5]; // on each side
+const MIN_BAND = [0.8, 1.05, 1.4, 2.4, 3.6];
+const LINES_HERE = ['coalesce', ['get', 'n'], 1];
 const BAND_INDEX = ['coalesce', ['get', 'oi'], 0];
 // The zoom interpolate must be the OUTERMOST expression (MapLibre forbids nesting
 // a zoom curve inside another), so the band maths is repeated in every stop.
-const railBand = (px, i) => ['max', ['*', px, BAND_WIDTH], ['case', ['has', 'wf'], MIN_BAND[i], 0]];
+const railBand = (i) => ['case', ['has', 'n'], ['max', ['/', RAIL_WIDTHS[i], LINES_HERE], MIN_BAND[i]], RAIL_WIDTHS[i]];
 const railCurve = (stop) => ['interpolate', ['linear'], ['zoom'], ...RAIL_ZOOMS.flatMap((z, i) => [z, stop(i)])];
-// National Rail is thinner than TfL. At one width for both, the suburban lines were
-// most of the ink on a zoomed-out London and the Tube was lost among them.
-// `casing` is px added on EACH side of a band, so that crossing lines are cased
-// off from each other.
-const railWidths = (widths, casing) => ({
-  line: railCurve((i) => railBand(widths[i], i)),
-  offset: railCurve((i) => ['*', railBand(widths[i], i), BAND_INDEX]),
-  casing: railCurve((i) => ['+', railBand(widths[i], i), 2 * casing[i]])
-});
-const TFL_WIDTHS = railWidths([1, 1.4, 2.1, 3.2, 5], [0.35, 0.55, 0.8, 1.1, 1.5]);
-const NR_WIDTHS = railWidths([0.7, 0.9, 1.2, 2, 3.4], [0.25, 0.35, 0.5, 0.8, 1.2]);
+const RAIL_LINE = railCurve(railBand);
+const RAIL_OFFSET = railCurve((i) => ['*', railBand(i), BAND_INDEX]);
+const RAIL_CASE = railCurve((i) => ['+', ['*', railBand(i), LINES_HERE], 2 * RAIL_CASING[i]]);
 // Zoomed out a line is a pixel or two and needs all of its colour to be told from its
 // neighbours. Close up it is as wide as the street it runs along, so it lets the
 // map show through: down to RAIL_OPACITY.
 export const RAIL_OPACITY = 0.7;
 export const RAIL_OPACITY_STOPS = [[9, 0.95], [12, 0.88], [15, RAIL_OPACITY]];
-/** The grey base of every track. It is an underlay, so it stays faint. */
-export const RAIL_BASE_OPACITY_STOPS = [[10, 0.22], [16, 0.35]];
 // `scale` is 1 everywhere in the app — the dev-only /tune page is the only caller
 // that moves it, so the curves are built rather than stated as constants.
-const opacityCurve = (stops) => (scale = 1) => ['interpolate', ['linear'], ['zoom'], ...stops.flatMap(([z, v]) => [z, Math.min(1, v * scale)])];
-const lineOpacity = opacityCurve(RAIL_OPACITY_STOPS);
-const baseOpacity = opacityCurve(RAIL_BASE_OPACITY_STOPS);
+const lineOpacity = (scale = 1) => ['interpolate', ['linear'], ['zoom'], ...RAIL_OPACITY_STOPS.flatMap(([z, v]) => [z, Math.min(1, v * scale)])];
 const LINE_OPACITY = lineOpacity();
-const BASE_OPACITY = baseOpacity();
 
 /** Layers queried (top-first) for the "which lines are here?" popup. */
-export const LINE_QUERY_LAYERS = ['rail-tfl', 'rail-nr', 'rail-base'];
+export const LINE_QUERY_LAYERS = ['rail-tfl', 'rail-nr', 'roads_rail'];
 /** Station dots — queried for the station that heads the lines popup. */
 export const STATION_LAYER = 'rail-stations';
 
-// National Rail operator colours, each taken a little toward grey and white so
-// the TfL network (its own colours, untouched) reads first. Anything not listed
-// (a line added to the data later) keeps its own colour.
+// National Rail's colours, by brand. Anything not listed (a line added to the data
+// later) keeps its own colour.
 const NR_COLORS = [
-  '#FF5AA4', '#003DA5', '#0A493E', '#00A1DE', '#D70E35', '#FF8300', '#004354', '#189CD5',
-  '#24398C', '#8CC63E', '#D70428', '#6E2C6B', '#1D1D1B', '#B7007C', '#2D2D6E'
+  '#EA1D22', '#B5509C', '#0072A8', '#189CD5', '#8CC63E', '#FF5AA4', '#24398C', '#0A493E', '#D70428', '#B7007C',
+  '#00A1DE', '#00BF6F', '#D70E35', '#004354', '#6E2C6B', '#003DA5', '#2D2D6E', '#1D1D1B'
 ];
-function softenNr(hex) {
-  const rgb = toRgb(hex);
-  const grey = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
-  return toHex(rgb.map((v) => v + (grey - v) * 0.15).map((v) => v + (255 - v) * 0.12));
-}
 const OWN_COLOUR = ['coalesce', ['get', 'color'], '#666666'];
 // TfL's own colours, listed because each map has to shift a few of them: the black
 // Northern line would vanish on the dark one, and the Circle's yellow nearly does on
@@ -100,43 +74,30 @@ const TFL_COLORS = [
   '#003688', '#606667', '#84B817', '#5BA763', '#D22730', '#EF9600', '#6950A1', '#0098D4', '#2774AE', '#00A4A7',
   '#893B67'
 ];
-const railColour = (colors, dark, soften = (hex) => hex) => [
-  'match',
-  ['get', 'color'],
-  ...colors.flatMap((hex) => [hex, (dark ? lineColorOnDark : lineColorOnLight)(soften(hex))]),
-  OWN_COLOUR
-];
+const railColour = (dark) => {
+  const shown = dark ? lineColorOnDark : lineColorOnLight;
+  return ['match', ['get', 'color'], ...[...NR_COLORS, ...TFL_COLORS].flatMap((hex) => [hex, shown(hex)]), OWN_COLOUR];
+};
 
-const NR_FILTER = ['all', ['==', ['get', 'base'], false], ['==', ['get', 'tfl'], false]];
-const TFL_FILTER = ['all', ['==', ['get', 'base'], false], ['==', ['get', 'tfl'], true]];
-const railLine = (id, filter, paint) => ({
+const is = (key, wanted) => (wanted ? ['has', key] : ['!', ['has', key]]);
+const railLayer = (id, over, casing, paint) => ({
   id,
   type: 'line',
   source: 'tube',
   'source-layer': RAIL_LAYER,
-  filter,
-  layout: { 'line-join': 'round', 'line-cap': 'round' },
-  paint
+  filter: ['all', ['has', casing ? 'casing' : 'color'], is('over', over)],
+  // A casing's round end would sit on top of the line it runs into.
+  layout: { 'line-join': 'round', 'line-cap': casing ? 'butt' : 'round' },
+  paint: { ...paint, 'line-offset': RAIL_OFFSET, 'line-opacity': LINE_OPACITY }
 });
-const casing = (id, filter, widths, dark) =>
-  railLine(id, filter, { 'line-color': dark ? '#16181c' : '#ffffff', 'line-width': widths.casing, 'line-offset': widths.offset, 'line-opacity': LINE_OPACITY });
-const colours = (id, filter, widths, color) =>
-  railLine(id, filter, { 'line-color': color, 'line-width': widths.line, 'line-offset': widths.offset, 'line-opacity': LINE_OPACITY });
-
-const railLayers = (dark) => [
-  // Every passenger track (grey) — complete coverage.
-  railLine('rail-base', ['==', ['get', 'base'], true], {
-    'line-color': '#8a8f9c',
-    'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.4, 12, 1, 14, 1.6, 16, 2.4],
-    'line-opacity': BASE_OPACITY
-  }),
-  // National Rail (below TfL so Overground/Tube/Elizabeth stay on top), then
-  // Tube / DLR / Overground / Elizabeth / Tram / Cable car, each over its casing.
-  casing('rail-nr-casing', NR_FILTER, NR_WIDTHS, dark),
-  colours('rail-nr', NR_FILTER, NR_WIDTHS, railColour(NR_COLORS, dark, softenNr)),
-  casing('rail-tfl-casing', TFL_FILTER, TFL_WIDTHS, dark),
-  colours('rail-tfl', TFL_FILTER, TFL_WIDTHS, railColour(TFL_COLORS, dark))
-];
+// National Rail below, so that the Tube, DLR, Overground and Elizabeth line stay on top.
+// Under each goes its casing, one for a whole corridor, which is what separates lines
+// that cross.
+const railLayers = (dark) =>
+  [['rail-nr', false], ['rail-tfl', true]].flatMap(([id, over]) => [
+    railLayer(`${id}-casing`, over, true, { 'line-color': dark ? '#16181c' : '#ffffff', 'line-width': RAIL_CASE }),
+    railLayer(id, over, false, { 'line-color': railColour(dark), 'line-width': RAIL_LINE })
+  ]);
 
 /**
  * Rebuild every rail line layer's opacity at `scale` (1 = the tuned values).
@@ -146,15 +107,8 @@ const railLayers = (dark) => [
 export function setRailOpacityScale(map, scale) {
   // Only the copy that is showing (see `themed`).
   const shown = isDark() ? DARK_COPY : '';
-  const builders = {
-    'rail-base': baseOpacity,
-    'rail-nr-casing': lineOpacity,
-    [`rail-nr${shown}`]: lineOpacity,
-    'rail-tfl-casing': lineOpacity,
-    [`rail-tfl${shown}`]: lineOpacity
-  };
-  for (const [id, build] of Object.entries(builders)) {
-    if (map?.getLayer(id)) map.setPaintProperty(id, 'line-opacity', build(scale));
+  for (const id of ['rail-nr-casing', `rail-nr${shown}`, 'rail-tfl-casing', `rail-tfl${shown}`]) {
+    if (map?.getLayer(id)) map.setPaintProperty(id, 'line-opacity', lineOpacity(scale));
   }
 }
 
@@ -269,13 +223,6 @@ const PARK_NAME_ZOOM = [
   ['-', RATED, 0.5]
 ];
 const byZoom = (...stops) => ['interpolate', ['linear'], ['zoom'], ...stops];
-// The coloured network covers this box and every track in it, so the basemap's plain
-// tracks are for everywhere else.
-const RAIL_BOX = {
-  type: 'Polygon',
-  coordinates: [[[-0.62, 51.2], [0.36, 51.2], [0.36, 51.77], [-0.62, 51.77], [-0.62, 51.2]]]
-};
-
 /** A basemap's layers (`layers()` from Protomaps), with ours in place of its greens,
  *  rivers and railway. */
 function withNature(base, dark) {
@@ -330,8 +277,8 @@ function withNature(base, dark) {
       type: 'line',
       source,
       'source-layer': 'roads',
-      filter: ['all', isKind('rail'), ['!', ['has', 'service']], ['!', ['in', ['get', 'kind_detail'], ['literal', ['yard', 'depot']]]], ['!', ['within', RAIL_BOX]]],
-      paint: { 'line-color': c.track, 'line-width': byZoom(9, 0.7, 12, 1.2, 14, 1.8, 18, 4), 'line-opacity': 0.75 }
+      filter: ['all', isKind('rail'), ['!', ['has', 'service']], ['!', ['in', ['get', 'kind_detail'], ['literal', ['yard', 'depot', 'subway']]]], ['!', ['has', 'is_tunnel']]],
+      paint: { 'line-color': c.track, 'line-width': byZoom(11, 0.8, 14, 1.1, 18, 3), 'line-opacity': 0.6 }
     }],
     // Names only: an icon would read as one more place to eat. Under the place
     // names in the stack, so they give way to them.

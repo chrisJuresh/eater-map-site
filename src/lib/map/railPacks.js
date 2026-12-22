@@ -1,16 +1,26 @@
-// The rail network as map tiles, many tiles to a file: one with every zoomed-out tile,
-// one per zoom-10 tile for the zooms from there, and one per zoom-12 tile for close up.
-// A view needs one or two of them, and central London's are the largest at ~150 KB.
+// The rail network as map tiles, many tiles to a file: one for London
+// zoomed out, which is what the map opens on; one for the rest of the country zoomed out;
+// then around London one per zoom-10 tile for the zooms from there, and one per zoom-12
+// tile for close up. The lines run on to Penzance and Edinburgh, and out there one file
+// per zoom-8 tile does for every zoom. A view needs one or two of them.
 // Written by scripts/site-data.mjs, which shares the naming and the format with this.
 
 export const RAIL_LAYER = 'rail';
 /** Tiles are cut to here, and drawn larger beyond. */
 export const RAIL_MAX_ZOOM = 15;
 
+// The zoom-10 tiles from Watford to Gatwick, and Slough to Dartford.
+const isLondon = (x, y) => x >= 510 && x <= 512 && y >= 339 && y <= 341;
+
 /** The pack a tile is in. */
 export function packName(z, x, y) {
-  if (z < 10) return 'rail-low';
-  const parent = z < 13 ? 10 : 12;
+  if (z < 8) return 'rail-low';
+  if (z < 10) {
+    const [col, row] = [x, y].map((v) => Math.floor(v / 2 ** (z - 8)));
+    return (col === 127 || col === 128) && (row === 84 || row === 85) ? 'rail-home' : 'rail-low';
+  }
+  const near = 2 ** (z - 10);
+  const parent = !isLondon(Math.floor(x / near), Math.floor(y / near)) ? 8 : z < 13 ? 10 : 12;
   const up = 2 ** (z - parent);
   return `rail-${parent}-${Math.floor(x / up)}-${Math.floor(y / up)}`;
 }

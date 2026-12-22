@@ -29,9 +29,7 @@ describe('railTiles', () => {
   const near = (dx) => [[-0.5 + dx, 51.3], [-0.1 + dx, 51.5], [0.3 + dx, 51.7]]; // long enough to show on a world map
   const packs = railTiles({
     features: [
-      line({ base: true, color: '#41476b' }, near(0)),
-      line({ base: true, color: '#41476b' }, near(0.001)),
-      line({ base: false, tfl: true, color: '#0098D4', wf: 0.5, oi: -0.5 }, near(0)),
+      ...[0, 1, 2, 3].map((lod) => line({ lod, line: `Level ${lod}`, tfl: true, color: `#0098D${lod}`, n: 2, oi: -0.5 }, near(0))),
       { type: 'Feature', properties: { station: true, name: 'Somewhere' }, geometry: { type: 'Point', coordinates: [-0.095, 51.502] } }
     ]
   });
@@ -43,8 +41,18 @@ describe('railTiles', () => {
     expect(text('rail-low', '0/0/0')).toContain(RAIL_LAYER);
   });
 
+  it('puts in each tile only the detail its zoom shows', () => {
+    const colours = (z) => {
+      const found = [...packs.values()].flatMap((tiles) => [...tiles]).filter(([key]) => key.startsWith(`${z}/`));
+      return new Set(found.flatMap(([, bytes]) => Buffer.from(bytes).toString('latin1').match(/#0098D\d/g)));
+    };
+    expect([0, 9, 10, 11, 12, 13, 14, 15].map((z) => [...colours(z)].join())).toEqual(
+      ['#0098D0', '#0098D0', '#0098D1', '#0098D1', '#0098D2', '#0098D2', '#0098D3', '#0098D3']
+    );
+  });
+
   it('leaves stations out where they are never drawn', () => {
-    expect(text('rail-low', '9/255/170')).not.toContain('Somewhere');
+    expect(text('rail-home', '9/255/170')).not.toContain('Somewhere');
     expect(text('rail-10-511-340', '10/511/340')).toContain('Somewhere');
   });
 });

@@ -7,7 +7,7 @@ import { STATION_ICON, STATION_LAYER, buildLocalStyle, buildOnlineStyle, station
 const LAND = '#23262b';
 const { features } = JSON.parse(readFileSync('static/tube-lines.geojson', 'utf8'));
 const colorsWhere = (tfl) => [
-  ...new Set(features.map((f) => f.properties).filter((p) => p.color && p.base === false && p.tfl === tfl).map((p) => p.color))
+  ...new Set(features.map((f) => f.properties).filter((p) => p.line && p.tfl === tfl).map((p) => p.color))
 ];
 // The value of a zoom curve (or a plain value) at a zoom.
 const at = (value, zoom) => {
@@ -101,13 +101,21 @@ describe('finding your bearings', () => {
     expect(ids.indexOf('water_shore')).toBeGreaterThan(ids.indexOf('water'));
   });
 
-  it('draws the Tube wider than National Rail, and both solid when zoomed out', () => {
+  it('draws National Rail as wide as the Tube, and both solid when zoomed out', () => {
     const { layers } = buildOnlineStyle();
     const [nr, tfl] = ['rail-nr', 'rail-tfl'].map((id) => layers.find((l) => l.id === id).paint);
-    const width = (paint, i) => paint['line-width'][4 + 2 * i][1][1];
-    for (const i of [0, 1, 2, 3, 4]) expect(width(tfl, i)).toBeGreaterThan(width(nr, i));
+    expect(nr['line-width']).toEqual(tfl['line-width']);
     expect(at(tfl['line-opacity'], 9)).toBeGreaterThan(0.9);
     expect(at(tfl['line-opacity'], 17)).toBe(0.7);
+  });
+
+  it('draws every line at every level of detail', () => {
+    const lines = features.filter((f) => f.properties.line);
+    const names = new Set(lines.map((f) => f.properties.line));
+    expect(names.size).toBeGreaterThan(35);
+    for (const lod of [0, 1, 2, 3]) {
+      expect(new Set(lines.filter((f) => f.properties.lod === lod).map((f) => f.properties.line))).toEqual(names);
+    }
   });
 });
 

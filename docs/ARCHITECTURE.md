@@ -160,33 +160,32 @@ src/
   `data.js` is Eater's price or else Google's, and is what the list, the panel
   and search use; the dots, the Eater 38 switch and the list's order use `priceRange`,
   which must stay Eater's own, because having one is what marks the 38.
-- **Rail overlay**: grey base of every track; National Rail (operator brand
-  colours, taken slightly toward grey and white) below TfL lines (their own
-  colours), each group over a white casing so crossings are cased off; stations
-  fade in from z10, as white squares because a circle here is somewhere to eat; basemap place labels render ABOVE the lines. Lines are
-  nearly solid zoomed out, where one is a pixel or two and needs all its colour, and let
-  the map show through close up, down to `RAIL_OPACITY` (0.7) from z15
-  (`RAIL_OPACITY_STOPS`). National Rail is thinner than TfL at every zoom, or the
-  suburban lines are most of the ink on a zoomed-out London. No line
-  shows through another, because
-  lines sharing a physical track are drawn side by side instead of on top of each
-  other. `data-pipeline/scripts/rail-stack.mjs` splits
-  the geometry at build time: a stretch carried by N lines becomes N features,
-  each baked with `wf` = 1/N of the full width and `oi` = which band it is,
-  counted in band widths out from the track centre, so two lines take half the
-  width each and four a quarter, and the N bands together fill exactly the stroke
-  one line alone would have had. `style.js` turns those into a width and offset
-  off the zoom width curve, with a `MIN_BAND` floor of 1.25px (less below z10): zoomed out the
-  whole stroke is only a pixel or two, and a quarter of that is a smear no colour
-  can be read from, so under the floor the stack widens rather than each band
-  thinning. A line running alone is never floored and keeps its tuned width.
-  Direction matters, because `line-offset` follows the line's own: shared ways are
-  chained end to end (flipping any digitised backwards), then each finished path
-  is pointed down a canonical compass direction — dominant axis positive, or wound
-  counter-clockwise if it closed into a ring. Without that last step a corridor's
-  up and down tracks, which OSM digitises in their own directions of travel, put
-  each colour on opposite sides; zoomed out they land in the same pixel and the
-  colour drawn second covers the first outright. The grey base is faint (`RAIL_BASE_OPACITY_STOPS`): it is the underlay of every track, not a line. `/tune` still
+- **Rail overlay**: every line that serves London, in its own colour, followed to where
+  it ends (Penzance, Edinburgh). National Rail is by brand, not company: Thameslink,
+  Southern, Great Northern and the Gatwick Express are four lines, one operator. TfL's
+  lines are drawn above them, but **both are the same width**, in full colour: the user relies on National Rail. Tracks no
+  coloured line uses come from the basemap, in faint grey from z11, tunnels left out. Stations
+  fade in from z10, as white squares because a circle here is somewhere to eat; basemap
+  place labels render ABOVE the lines. Lines are nearly solid zoomed out, where one is a
+  pixel or two and needs all its colour, and let the map show through close up, down to
+  `RAIL_OPACITY` (0.7) from z15 (`RAIL_OPACITY_STOPS`).
+  **A line is drawn once, however many tracks it has**, and lines that run together lie
+  side by side as bands of one stroke, over one casing, so none hides another.
+  `data-pipeline/scripts/rail-corridors.mjs` does it: tracks are merged into a graph
+  of corridors, each knowing its lines; which side a line keeps to is settled for the
+  whole stretch it shares, by where it leaves; and a corridor shifts sideways by half-bands so that a line
+  carries on straight when another joins. Where a line's band still
+  moves over between two corridors, its path is eased across like a lane change (`band` in
+  `LEVELS`), and ends of one line that were snapped apart are made one node again. Lines that only cross are not merged (`least`).
+  What counts as together depends on how many metres a pixel is, so the network is baked at
+  four levels of detail (`LEVELS` in `rail-network.mjs`), and each map tile is cut from the one for
+  its zoom (`levelAt` in `scripts/site-data.mjs`). Each feature carries `n`, the lines in its
+  corridor, and `oi`, how many bands right of the centre it sits. Bands share the
+  stroke one line alone would have, down to `MIN_BAND`, under which no colour can be
+  read, so there the stroke widens instead.
+  To rebuild: `build-tube.mjs`, then `build-stations.mjs`. Beyond London the lists of lines at
+  a station have only the ones that run to London.
+  `/tune` still
   puts a slider over rail opacity for eyeballing (`pnpm dev`, open `/tune`); at
   100% it shows what ships, and it can go up to fully opaque. It is DEV ONLY — `prerender =
   false` keeps it out of the built site and the page is behind
@@ -201,8 +200,7 @@ src/
   piece when it is a pixel wide. Built-up land has a tint until z12.5, when streets take
   over. Parks and rivers are named in words only, since an icon would read as one more place
   to eat; `PARK_NAME_ZOOM` decides which names win the room. London's buried rivers (the
-  Fleet, the Tyburn) are left out by name, as the tiles do not mark them. The coloured rail
-  data ends at the M25 (`RAIL_BOX`), so beyond it the basemap's own tracks are drawn, from z11. A test holds
+  Fleet, the Tyburn) are left out by name, as the tiles do not mark them. A test holds
   water, shoreline and parks a set distance apart in colour.
 - **Basemaps**: offline = bundled pmtiles (GB coarse ≤z9 + detail ≥z9, background
   layer removed so undownloaded voids show the CSS "offline" watermark),
@@ -441,7 +439,7 @@ the build where it can. Measure on a slowed-down processor before changing any o
 
 - **Rail is cut into tiles at build time** (`scripts/site-data.mjs` → `railPacks.js`), with
   the library and settings MapLibre uses on GeoJSON, so it draws the same. As a GeoJSON
-  source every visit parsed 6 MB, cut it up, and copied all of it back to the page. Edit
+  source every visit parsed the whole file, cut it up, and copied all of it back to the page. Edit
   `static/tube-lines.geojson` as before; `pnpm build` and `pnpm dev` cut it again.
 - **Restaurants come in two halves**: `places.json` (the dots, filters and lists) and then
   `details.json` (descriptions, guides, links; seven times the size), merged onto the same
