@@ -144,6 +144,16 @@ export function openingStatus(restaurant, { now, at = null, from = null }) {
   return { ...base, state: 'open', faded: false, closes, closesIn: session.closesIn, openAlready };
 }
 
+/** When "later" starts out: dinner tonight, then whatever is left of the evening on the
+ *  half hour, then dinner tomorrow. */
+export function laterTime(now) {
+  const HALF_HOUR = 1800000;
+  const tonight = londonTime(`${londonInput(now).slice(0, 10)}T19:30`);
+  if (tonight - now >= HALF_HOUR) return tonight;
+  const next = Math.ceil((now + HALF_HOUR) / HALF_HOUR) * HALF_HOUR;
+  return next <= tonight + 4 * HALF_HOUR ? next : londonTime(`${londonInput(now + DAY_MS).slice(0, 10)}T19:30`);
+}
+
 export function clockText(minutes) {
   const m = ((minutes % DAY) + DAY) % DAY;
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;

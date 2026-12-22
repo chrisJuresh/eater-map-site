@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte';
   import { CENTRAL_LONDON, DESCRIPTION_VISIBLE_LINES, IN_VIEW_LIST_LIMIT, hasCoordinates } from '../constants.js';
   import { closedRank, distanceMeters } from '../data.js';
   import { buildShareUrl, getCitymapperUrl, getGoogleMapsUrl } from '../links.js';
@@ -11,7 +12,12 @@
    */
   let { app, onSelectFromList } = $props();
 
-  const selected = $derived(app.selected);
+  // Closing on a phone slides the sheet away, so it keeps what it was showing until
+  // it is off the screen.
+  const LEAVE_MS = 260;
+  let leaveTimer = 0;
+  let leaving = $state.raw(null);
+  const selected = $derived(app.selected ?? leaving);
   const googleMapsUrl = $derived(selected ? getGoogleMapsUrl(selected) : '');
   const citymapperUrl = $derived(selected ? getCitymapperUrl(selected, app.userLocation, app.isAndroid) : '');
 
@@ -31,6 +37,7 @@
     });
   });
   const listItems = $derived(inViewSorted.slice(0, IN_VIEW_LIST_LIMIT));
+  const narrowed = $derived(Boolean(app.searchText) || app.priceFilter !== 'all');
   const listOverflow = $derived(Math.max(0, inViewSorted.length - IN_VIEW_LIST_LIMIT));
 
   // ---- Open or closed ------------------------------------------------------------
@@ -80,8 +87,15 @@
   const guideCount = $derived(guideLinks.length);
 
   let sheetEl = $state(null);
+  let pickerEl = $state(null);
   let openPicker = $state(null); // 'eater' | 'website' | 'book' | null
-  const togglePicker = (which) => (openPicker = openPicker === which ? null : which);
+  let pickerToggle = null;
+  function togglePicker(which, event) {
+    openPicker = openPicker === which ? null : which;
+    pickerToggle = event.currentTarget;
+    // Opened from the keyboard, go into it: on the page it comes before its button.
+    if (openPicker && event.detail === 0) tick().then(() => pickerEl?.querySelector('a')?.focus());
+  }
   const prettyUrl = (u) => String(u || '').replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '');
 
   // ---- Descriptions scroll (mobile: one bounded scroll for the whole list) ------
@@ -113,11 +127,131 @@
       openPicker = null;
       weekOpen = false;
       if (descriptionsEl) descriptionsEl.scrollTop = 0;
+      app.sheetExpanded = false;
       measuredId = id;
     }
     descriptions.length;
+    app.sheetExpanded;
     measureDescriptions();
   });
+
+  // A picker closes like every other menu: a press elsewhere, or Escape.
+  $effect(() => {
+    if (!openPicker) return;
+    const onPointerDown = (event) => {
+      if (pickerEl?.contains(event.target) || event.target.closest?.('.picker-toggle')) return;
+      // On a phone it is part of the sheet, not over it: taking it away would move what
+      // is being pressed out from under the finger.
+      if (app.mobileLayout && sheetEl?.contains(event.target)) return;
+      openPicker = null;
+      app.menuClosedAt = performance.now();
+    };
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape') return;
+      openPicker = null;
+      pickerToggle?.focus();
+      event.stopPropagation(); // one Escape per layer
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  });
+
+  // ---- What the panel was scrolled to ----------------------------------------------
+  // One element scrolls for the list and for the details, so each restaurant starts
+  // at its top, and closing it returns to the row the list was left at.
+  let listScroll = 0;
+  let previous = null;
+  $effect.pre(() => {
+    const now = app.selected;
+    if (now === previous) return;
+    const panel = sheetEl;
+    const before = previous;
+    if (panel && !before) listScroll = panel.scrollTop;
+    // What had the focus is about to go, and the keyboard would be sent back to the
+    // start of the page: on to the name, or back to the row it came from.
+    const held = Boolean(panel?.contains(document.activeElement));
+    previous = now;
+    // However it was closed, on a phone it slides away.
+    clearTimeout(leaveTimer);
+    leaving = !now && app.mobileLayout ? before : null;
+    if (leaving) leaveTimer = setTimeout(() => (leaving = null), LEAVE_MS);
+    tick().then(() => {
+      if (!panel) return;
+      // The phone's sheet slides away as it was; the next restaurant starts at its top.
+      if (now || !app.mobileLayout) panel.scrollTop = now ? 0 : listScroll;
+      if (!held) return;
+      const next = now ? panel.querySelector('.display-name') : before && panel.querySelector(`[data-id="${CSS.escape(before.id)}"]`);
+      next?.focus({ preventScroll: true });
+    });
+  });
+
+  // ---- The sheet, by hand (mobile) ---------------------------------------------------
+  // The grabber and the heading drag it: down puts it away, up opens it to read the
+  // whole entry without the map. The map is told only of the resting height, so
+  // nothing under it moves while a finger is on the sheet.
+  // How it stands is in `app.sheetExpanded`: the search field folds it, to show its results.
+  let drag = $state(null); // { by } while a finger is moving it
+  let touch = null;
+
+  const canExpand = () => Boolean(sheetEl && (descScroll.more || sheetEl.scrollHeight - sheetEl.clientHeight > 1));
+
+  $effect(() => () => clearTimeout(leaveTimer));
+
+  function onDragStart(event) {
+    if (!app.mobileLayout || event.button || event.target.closest('.close-button')) return;
+    touch = { id: event.pointerId, y: event.clientY, at: event.timeStamp, last: event.clientY, speed: 0, height: sheetEl.offsetHeight };
+  }
+
+  function onDragMove(event) {
+    if (!touch || event.pointerId !== touch.id) return;
+    const by = event.clientY - touch.y;
+    if (!drag) {
+      if (Math.abs(by) < 6) return; // still a tap
+      // Only now: captured from the start, a tap on a link in the heading is lost.
+      event.currentTarget.setPointerCapture(event.pointerId);
+      touch.canExpand = !app.sheetExpanded && canExpand();
+    }
+    const elapsed = event.timeStamp - touch.at;
+    if (elapsed > 0) touch.speed = 0.6 * ((event.clientY - touch.last) / elapsed) + 0.4 * touch.speed;
+    touch.at = event.timeStamp;
+    touch.last = event.clientY;
+    // Upwards with nothing more to show, it gives a little and springs back.
+    drag = { by: by < 0 && !touch.canExpand ? -Math.sqrt(-by) : by };
+  }
+
+  function onDragEnd(event) {
+    if (!touch || event.pointerId !== touch.id) return;
+    const { height, canExpand: growable } = touch;
+    // Held still before letting go is a place chosen, not a flick.
+    const speed = event.timeStamp - touch.at > 100 ? 0 : touch.speed;
+    touch = null;
+    if (!drag) return;
+    const { by } = drag;
+    drag = null;
+    if (event.type === 'pointercancel') return;
+    // From full, folding is a short way to go and easily undone.
+    if (by > 0 && (speed > 0.5 || by > (app.sheetExpanded ? 100 : height * 0.3))) {
+      if (app.sheetExpanded && by < height * 0.55) app.sheetExpanded = false;
+      else app.closeDetails();
+    } else if (by < 0 && growable && (speed < -0.4 || by < -60)) {
+      app.sheetExpanded = true;
+    }
+  }
+
+  // Down moves the sheet; up lets it grow, which shows more of the entry as it goes.
+  const dragStyle = $derived(
+    !drag
+      ? ''
+      : drag.by >= 0
+        ? `transform: translateY(${drag.by}px);`
+        : app.sheetExpanded
+          ? '' // as tall as it goes already
+          : `max-height: calc(min(56dvh, 470px) + ${-drag.by}px);`
+  );
 
   // ---- Sheet coverage ------------------------------------------------------------
   // Mobile only: report the top edge of the bottom sheet, so the stations popup
@@ -125,11 +259,16 @@
   // the sheet slides in over 320ms and the rect would report a moving edge.
   $effect(() => {
     const panel = sheetEl;
-    if (!panel || !app.mobileLayout || !selected) {
+    if (!panel || !app.mobileLayout || !app.selected) {
       app.detailsSheetTop = 0;
       return;
     }
-    const measure = () => (app.detailsSheetTop = Math.max(0, Math.round(window.innerHeight - panel.offsetHeight)));
+    if (app.sheetExpanded || drag) return; // the resting height is the one that counts
+    // Never more than that, or folding it from full would report every height on the way.
+    const measure = () => {
+      const height = Math.min(panel.offsetHeight, window.innerHeight * 0.56, 470);
+      app.detailsSheetTop = Math.max(0, Math.round(window.innerHeight - height));
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(panel);
@@ -179,17 +318,34 @@
   }
 </script>
 
-<aside class:open={selected} class="details-panel" bind:this={sheetEl}>
-  <!-- Mobile only: the sheet grabber every iOS sheet carries. -->
-  <span class="sheet-grabber" aria-hidden="true"></span>
+<aside
+  class:open={app.selected}
+  class:leaving
+  class:expanded={app.sheetExpanded}
+  class:dragging={drag}
+  class="details-panel"
+  aria-label={selected ? 'Restaurant details' : 'Restaurants in view'}
+  style={dragStyle}
+  bind:this={sheetEl}
+>
   {#if selected}
     <button class="close-button" type="button" onclick={() => app.closeDetails()} aria-label="Close">
       <!-- SF Symbol "xmark.circle.fill". -->
       <svg viewBox="0 0 30 30" width="30" height="30" aria-hidden="true">
         <circle cx="15" cy="15" r="15" fill="currentColor" />
-        <path d="M10.6 10.6l8.8 8.8M19.4 10.6l-8.8 8.8" fill="none" stroke="rgba(255,255,255,0.92)" stroke-width="2.2" stroke-linecap="round" />
+        <path d="M10.6 10.6l8.8 8.8M19.4 10.6l-8.8 8.8" fill="none" stroke="var(--on-disc)" stroke-width="2.2" stroke-linecap="round" />
       </svg>
     </button>
+    <!-- On a phone, the part of the sheet a finger can take hold of. -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="sheet-head" onpointerdown={onDragStart} onpointermove={onDragMove} onpointerup={onDragEnd} onpointercancel={onDragEnd}>
+    <button
+      class="sheet-grabber"
+      type="button"
+      aria-label={app.sheetExpanded ? 'Show less' : 'Show more'}
+      aria-expanded={app.sheetExpanded}
+      onclick={() => (app.sheetExpanded = !app.sheetExpanded && canExpand())}
+    ></button>
     {#if guideCount > 1}
       <p class="eyebrow">Featured in {guideCount} Eater guides</p>
     {:else if guideLinks[0]}
@@ -197,10 +353,11 @@
         <a href={guideLinks[0].entryUrl} target="_blank" rel="noreferrer">{guideLinks[0].pageTitle}</a>
       </p>
     {/if}
-    <h1 class="display-name">{#if namePre}<span class="name-affix">{namePre}</span>{/if}<span class="name-core">{nameCore}</span>{#if namePost}<span class="name-affix">{namePost}</span>{/if}</h1>
+    <h1 class="display-name" tabindex="-1">{#if namePre}<span class="name-affix">{namePre}</span>{/if}<span class="name-core">{nameCore}</span>{#if namePost}<span class="name-affix">{namePost}</span>{/if}</h1>
     <div class="meta-row">
       {#if selected.priceRange}<span>{selected.priceRange}</span>{/if}
       {#if selected.openFor}<span>{selected.openFor}</span>{/if}
+    </div>
     </div>
     {#if selected.nowCalled}
       <p class="renamed">Now called <strong>{selected.nowCalled}</strong>{#if selected.renameNote}<span>{selected.renameNote}</span>{/if}</p>
@@ -225,7 +382,7 @@
         {#if weekOpen}
           <dl class="week">
             {#each week as day (day.name)}
-              <div class:today={day.today}><dt>{day.name}</dt><dd>{day.text}{#if day.special}<em> holiday hours</em>{/if}</dd></div>
+              <div class:today={day.today}><dt>{day.name}</dt><dd>{day.text}{#if day.special}<em>Holiday hours</em>{/if}</dd></div>
             {/each}
           </dl>
           {#if selected.hoursFromOsm}
@@ -264,11 +421,11 @@
     {/if}
 
     <dl class="facts">
-      {#if selected.bestFor}<div><dt>Best For</dt><dd>{selected.bestFor}</dd></div>{/if}
-      {#if selected.mustTryDish}<div><dt>Must Try</dt><dd>{selected.mustTryDish}</dd></div>{/if}
-      {#if selected.knowBeforeYouGo}<div><dt>Know First</dt><dd>{selected.knowBeforeYouGo}</dd></div>{/if}
-      {#if selected.outdoorSeating}<div><dt>Outdoor</dt><dd>{selected.outdoorSeating}</dd></div>{/if}
-      {#if selected.additionalLocationNotes}<div><dt>More Locations</dt><dd>{selected.additionalLocationNotes}</dd></div>{/if}
+      {#if selected.bestFor}<div><dt>Best for</dt><dd>{selected.bestFor}</dd></div>{/if}
+      {#if selected.mustTryDish}<div><dt>Must try</dt><dd>{selected.mustTryDish}</dd></div>{/if}
+      {#if selected.knowBeforeYouGo}<div><dt>Know before you go</dt><dd>{selected.knowBeforeYouGo}</dd></div>{/if}
+      {#if selected.outdoorSeating}<div><dt>Outdoor seating</dt><dd>{selected.outdoorSeating}</dd></div>{/if}
+      {#if selected.additionalLocationNotes}<div><dt>More locations</dt><dd>{selected.additionalLocationNotes}</dd></div>{/if}
       {#if phones.length}
         <div>
           <dt>{phones.length === 1 ? 'Phone' : 'Phones'}</dt>
@@ -278,7 +435,7 @@
     </dl>
 
     {#if openPicker}
-      <div class="picker-menu">
+      <div class="picker-menu" bind:this={pickerEl}>
         {#if openPicker === 'website'}
           {#each websiteUrls as u (u)}
             <a href={u} target="_blank" rel="noreferrer" onclick={() => (openPicker = null)}>{prettyUrl(u)}</a>
@@ -320,7 +477,7 @@
           <span class="action-label">Book</span>
         </a>
       {:else if bookings.length > 1}
-        <button type="button" class="picker-toggle" class:open={openPicker === 'book'} onclick={() => togglePicker('book')}>
+        <button type="button" class="picker-toggle" class:open={openPicker === 'book'} aria-expanded={openPicker === 'book'} onclick={(event) => togglePicker('book', event)}>
           <span class="action-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="19" height="19">
               <rect x="4" y="5.4" width="16" height="14.6" rx="3" fill="none" stroke="currentColor" stroke-width="1.9" />
@@ -371,7 +528,7 @@
           <span class="action-label">Website</span>
         </a>
       {:else if websiteUrls.length > 1}
-        <button type="button" class="picker-toggle" class:open={openPicker === 'website'} onclick={() => togglePicker('website')}>
+        <button type="button" class="picker-toggle" class:open={openPicker === 'website'} aria-expanded={openPicker === 'website'} onclick={(event) => togglePicker('website', event)}>
           <span class="action-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="19" height="19">
               <circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="1.9" />
@@ -397,7 +554,7 @@
           <span class="action-label">Eater</span>
         </a>
       {:else if guideLinks.length > 1}
-        <button type="button" class="picker-toggle" class:open={openPicker === 'eater'} onclick={() => togglePicker('eater')}>
+        <button type="button" class="picker-toggle" class:open={openPicker === 'eater'} aria-expanded={openPicker === 'eater'} onclick={(event) => togglePicker('eater', event)}>
           <span class="action-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="19" height="19">
               <path d="M4.4 4.6h5.2A2.4 2.4 0 0112 7v12a2 2 0 00-2-1.6H4.4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
@@ -416,18 +573,23 @@
     <div class="list-panel">
       <header>
         <p class="eyebrow">Eater Maps</p>
-        <h1>{app.totalCount.toLocaleString()} restaurants</h1>
-        <p class="sub">{app.visibleMarkerCount.toLocaleString()} in view</p>
+        {#if app.loading || app.loadError}
+          <h1>Restaurants</h1>
+          <p class="sub">{app.loading ? 'Loading' : 'Not loaded'}</p>
+        {:else}
+          <h1>{app.totalCount.toLocaleString()} restaurants</h1>
+          <p class="sub">{app.visibleMarkerCount.toLocaleString()}{narrowed ? ' matching' : ''} in view</p>
+        {/if}
       </header>
       {#if listItems.length}
         <ul class="in-view">
           {#each listItems as restaurant (restaurant.id)}
             <li>
-              <button type="button" class:closed={app.statuses.get(restaurant)?.faded} onclick={() => onSelectFromList(restaurant)}>
+              <button type="button" data-id={restaurant.id} class:closed={app.statuses.get(restaurant)?.faded} onclick={() => onSelectFromList(restaurant)}>
                 {#if app.statuses.get(restaurant)?.faded}<StatusIcon status={app.statuses.get(restaurant)} />{/if}
                 <span class="row-main">
                   <strong>{restaurant.name}</strong>
-                  <span class="row-address">{restaurant.address}</span>
+                  <span class="row-address">{#if app.statuses.get(restaurant)?.faded}{`${statusText(app.statuses.get(restaurant)).lead} · `}{/if}{restaurant.address}</span>
                 </span>
                 {#if restaurant.priceRange}
                   <span class="row-side price">{restaurant.priceRange}</span>
@@ -440,10 +602,20 @@
           {/each}
         </ul>
         {#if listOverflow > 0}
-          <p class="list-more">+ {listOverflow.toLocaleString()} more in view — zoom in to narrow down</p>
+          <p class="list-more">+ {listOverflow.toLocaleString()} more in view. Zoom in to narrow it down.</p>
         {/if}
-      {:else}
-        <p class="list-empty">No restaurants in this view — zoom out or move the map.</p>
+      {:else if app.loading}
+        <div class="skeleton" aria-hidden="true">
+          {#each { length: 9 } as _}<span></span>{/each}
+        </div>
+      {:else if !app.loadError}
+        <div class="list-empty">
+          <strong>{narrowed ? 'No matches in view' : 'No restaurants in view'}</strong>
+          <p>Zoom out or move the map{narrowed ? ', or clear what is narrowing it down.' : '.'}</p>
+          {#if narrowed}
+            <button type="button" onclick={() => ((app.query = ''), (app.priceFilter = 'all'))}>Show all restaurants</button>
+          {/if}
+        </div>
       {/if}
     </div>
   {/if}
@@ -465,7 +637,7 @@
     box-shadow: -14px 0 40px rgba(0, 0, 0, 0.07);
   }
 
-  /* Grabber is a sheet affordance — mobile only. */
+  /* Grabber is a sheet affordance, mobile only. */
   .sheet-grabber {
     display: none;
   }
@@ -482,14 +654,22 @@
     border: 0;
     border-radius: var(--r-full);
     /* The disc is the glyph's own fill: iOS tertiary-fill grey. */
-    color: var(--close-disc);
+    color: var(--disc);
     background: transparent;
     cursor: pointer;
     line-height: 0;
+    z-index: 1;
+  }
+
+  /* A finger-sized target round the 30px disc. */
+  .close-button::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
   }
 
   .close-button:hover {
-    color: var(--close-disc-hover);
+    color: var(--disc-hover);
   }
 
   .eyebrow {
@@ -501,7 +681,8 @@
   }
 
   .eyebrow a {
-    color: var(--blue);
+    padding-block: 10px;
+    color: var(--blue-text);
     text-decoration: none;
   }
 
@@ -515,6 +696,10 @@
     font-size: clamp(24px, 4vw, 32px);
     line-height: 1.08;
     letter-spacing: -0.024em;
+  }
+
+  .display-name:focus {
+    outline: none; /* focused for the reader's place, not as a control */
   }
 
   /* SF Pro Display weights: the name is bold, the affixes step down. */
@@ -579,6 +764,7 @@
   }
 
   .status button {
+    position: relative;
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -591,6 +777,13 @@
     font: inherit;
     text-align: left;
     cursor: pointer;
+  }
+
+  /* The line is 24px tall; the finger gets more. */
+  .status button:not(:disabled)::after {
+    content: '';
+    position: absolute;
+    inset: -8px -12px;
   }
 
   .status button:disabled {
@@ -637,7 +830,7 @@
   }
 
   .status a {
-    color: var(--blue);
+    color: var(--blue-text);
     text-decoration: none;
   }
 
@@ -669,6 +862,8 @@
   }
 
   .week em {
+    margin-left: 8px;
+    font-size: 13px;
     font-weight: 400;
     font-style: normal;
     color: var(--orange-text);
@@ -704,7 +899,9 @@
 
   .desc-source {
     justify-self: start;
-    color: var(--blue);
+    margin-block: -10px;
+    padding-block: 10px;
+    color: var(--blue-text);
     font-size: 13px;
     font-weight: var(--control-weight);
     letter-spacing: -0.01em;
@@ -725,7 +922,8 @@
      spent a line of the sheet on something two numbers say side by side, and a
      number broken across lines at its own spaces stops reading as one number. */
   .phone-list a {
-    color: var(--blue);
+    padding-block: 12px;
+    color: var(--blue-text);
     white-space: nowrap;
   }
 
@@ -737,6 +935,8 @@
     bottom: 84px;
     z-index: 6;
     display: grid;
+    transform-origin: 80% 100%;
+    animation: pop-in 180ms var(--ease-out);
     margin: 0 0 8px;
     padding: 0;
     border: 0;
@@ -750,10 +950,10 @@
   }
 
   .picker-menu a {
-    color: var(--blue);
+    color: var(--blue-text);
     font-size: 15px;
     line-height: 1.3;
-    padding: 11px 14px;
+    padding: 12px 14px;
     border-bottom: 0.5px solid var(--separator);
     text-decoration: none;
   }
@@ -792,7 +992,7 @@
   }
 
   .facts a {
-    color: var(--blue);
+    color: var(--blue-text);
     text-decoration: none;
   }
 
@@ -826,7 +1026,7 @@
     padding: 0;
     border: 0;
     background: transparent;
-    color: var(--blue);
+    color: var(--blue-text);
     text-decoration: none;
     text-align: center;
     font-size: 12px;
@@ -927,15 +1127,17 @@
     padding: 0;
   }
 
+  /* The highlight reaches past the text on both sides; the hairline does not. */
   .in-view button {
     display: flex;
     align-items: center;
     gap: 10px;
-    width: 100%;
-    padding: 11px 2px;
+    width: calc(100% + 20px);
+    margin: 0 -10px;
+    padding: 11px 10px;
     border: 0;
-    border-bottom: 0.5px solid var(--separator);
-    background: transparent;
+    border-radius: 10px;
+    background: linear-gradient(var(--separator), var(--separator)) 10px 100% / calc(100% - 20px) 0.5px no-repeat;
     color: var(--label);
     text-align: left;
     cursor: pointer;
@@ -946,7 +1148,11 @@
   }
 
   .in-view button:hover {
-    background: var(--fill-tertiary);
+    background-color: var(--fill-tertiary);
+  }
+
+  .in-view button:focus-visible {
+    outline-offset: -2px;
   }
 
   .row-main {
@@ -987,11 +1193,107 @@
     color: var(--label-tertiary);
   }
 
-  .list-more,
-  .list-empty {
+  .list-more {
     margin: 12px 0 0;
     color: var(--label-secondary);
     font-size: 13px;
+  }
+
+  .list-empty {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    margin: 18vh auto 0;
+    max-width: 260px;
+    color: var(--label-secondary);
+    font-size: 15px;
+    line-height: 1.35;
+    text-align: center;
+  }
+
+  .list-empty strong {
+    color: var(--label);
+    font-size: 17px;
+    font-weight: 600;
+  }
+
+  .list-empty p {
+    margin: 0;
+  }
+
+  .list-empty button {
+    min-height: var(--control-h-sm);
+    margin-top: 12px;
+    padding: 0 18px;
+    border: 0;
+    border-radius: var(--r-full);
+    color: var(--blue-text);
+    background: var(--blue-tint);
+    font-size: 15px;
+    font-weight: var(--control-weight);
+    cursor: pointer;
+  }
+
+  .skeleton {
+    display: grid;
+    gap: 26px;
+    padding: 18px 0;
+  }
+
+  .skeleton span {
+    height: 34px;
+    width: 72%;
+    border-radius: 8px;
+    background: var(--fill-tertiary);
+    animation: breathe 1.2s ease-in-out infinite alternate;
+  }
+
+  .skeleton span:nth-child(3n + 1) {
+    width: 58%;
+  }
+
+  .skeleton span:nth-child(3n) {
+    width: 84%;
+  }
+
+  @keyframes breathe {
+    to {
+      opacity: 0.45;
+    }
+  }
+
+  /* The panel is a third of a narrow window: stack the name, and let every action
+     share the row rather than run off it. */
+  @media (min-width: 821px) and (max-width: 1140px) {
+    .display-name .name-affix,
+    .display-name .name-core {
+      display: block;
+      line-height: 1.15;
+    }
+
+    .actions {
+      padding-inline: 12px;
+    }
+
+    .actions a,
+    .actions .share-action,
+    .actions .picker-toggle {
+      min-width: 0;
+      font-size: 11px;
+    }
+
+    .action-icon {
+      width: 40px;
+      height: 40px;
+    }
+
+    .action-label-full {
+      display: none;
+    }
+
+    .action-label-short {
+      display: inline;
+    }
   }
 
   @media (max-width: 820px) {
@@ -1016,7 +1318,8 @@
       -webkit-backdrop-filter: var(--glass-filter-heavy);
       backdrop-filter: var(--glass-filter-heavy);
       transform: translateY(100%);
-      transition: transform 320ms cubic-bezier(0.32, 0.72, 0, 1);
+      transition: transform 320ms var(--ease-out), max-height 320ms var(--ease-out);
+      overscroll-behavior: contain;
       box-shadow: var(--glass-rim-strong), 0 -16px 44px rgba(0, 0, 0, 0.18);
     }
 
@@ -1024,25 +1327,103 @@
       transform: translateY(0);
     }
 
-    .details-panel:not(.open) {
+    .details-panel:not(.open, .leaving) {
       display: none;
     }
 
+    /* It was not laid out a moment ago, so say where it comes in from. */
+    @starting-style {
+      .details-panel.open {
+        transform: translateY(100%);
+      }
+    }
+
+    .details-panel.leaving {
+      transition-duration: 240ms;
+      pointer-events: none;
+    }
+
+    .details-panel.expanded {
+      max-height: calc(100dvh - max(12px, env(safe-area-inset-top)) - var(--control-h) - 12px);
+    }
+
+    /* Under the finger, not after it. */
+    .details-panel.dragging {
+      transition: none;
+      user-select: none;
+    }
+
+    /* A drag that starts here is the sheet's, so the browser must not scroll with it. */
+    .sheet-head {
+      flex: 0 0 auto;
+      touch-action: none;
+      margin: 0 -16px;
+      padding: 0 16px;
+    }
+
+    /* The bar is 36×5; what can be pressed is the whole strip above the name. */
     .sheet-grabber {
       display: block;
-      order: -1;
-      flex: 0 0 auto;
-      align-self: center;
+      position: relative;
+      width: 100%;
+      height: 13px;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: grab;
+    }
+
+    .sheet-grabber::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: calc(50% - 18px);
       width: 36px;
       height: 5px;
-      margin: 0 0 8px;
       border-radius: var(--r-full);
       background: var(--grabber);
+    }
+
+    .sheet-grabber::after {
+      content: '';
+      position: absolute;
+      inset: -6px 25% -14px;
+    }
+
+    /* Open in full there is one scroll, the sheet's own. */
+    .details-panel.expanded .descriptions {
+      max-height: none;
+      overflow: visible;
+      padding-right: 0;
+    }
+
+    .details-panel.expanded .description {
+      font-size: 15px;
+      line-height: 1.47;
     }
 
     .close-button {
       top: 12px;
       right: 12px;
+    }
+
+    /* In reach however far down the entry you are, over the words that pass under it. */
+    .details-panel.expanded .close-button {
+      position: sticky;
+      right: auto;
+      flex: 0 0 auto;
+      align-self: flex-end;
+      margin: 6px -4px -36px 0;
+      background: var(--glass-thick);
+      -webkit-backdrop-filter: var(--glass-filter-fine);
+      backdrop-filter: var(--glass-filter-fine);
+    }
+
+    /* Above the grabber's target, which reaches down over this line. */
+    .eyebrow a {
+      position: relative;
+      z-index: 1;
     }
 
     .details-panel h1 {
@@ -1136,12 +1517,23 @@
       background: var(--scroll-thumb);
     }
 
+    .details-panel.expanded .descriptions-scrollbar {
+      display: none;
+    }
+
+    .details-panel.expanded .descriptions-shell .descriptions {
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+
     .details-panel .picker-menu {
+      /* Under the buttons, so the one that opened it stays put to close it. */
       position: static;
-      order: 5;
+      order: 6;
       flex: 0 0 auto;
-      margin: 2px 0 8px;
-      max-height: 45vh;
+      margin: 0 0 10px;
+      max-height: none;
+      transform-origin: 80% 0;
     }
 
     .details-panel .facts {
@@ -1158,7 +1550,7 @@
 
     .actions {
       position: static;
-      order: 6;
+      order: 5;
       flex: 0 0 auto; /* keep full height — don't let the picker squish the buttons */
       display: flex;
       overflow-x: auto;
@@ -1186,6 +1578,26 @@
     .action-icon {
       width: 44px;
       height: 44px;
+    }
+
+    /* The smallest phones: all six still share the row. */
+    @media (max-width: 374px) {
+      .actions {
+        gap: 0;
+      }
+
+      .actions a,
+      .actions .share-action,
+      .actions .picker-toggle {
+        min-width: 47px;
+        font-size: 10px;
+        letter-spacing: -0.02em;
+      }
+
+      .action-icon {
+        width: 40px;
+        height: 40px;
+      }
     }
 
     .actions .citymapper-action {

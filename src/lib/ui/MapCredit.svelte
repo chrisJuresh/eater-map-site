@@ -33,7 +33,9 @@
   $effect(() => {
     if (!open || !reopened) return;
     const onPointerDown = (event) => {
-      if (rootEl && !rootEl.contains(event.target)) open = false;
+      if (!rootEl || rootEl.contains(event.target)) return;
+      open = false;
+      app.menuClosedAt = performance.now();
     };
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
@@ -78,12 +80,13 @@
     grid-template-columns: 0fr 22px;
     height: 22px;
     border-radius: var(--r-full);
-    background: var(--glass);
+    /* Thick, for 11px words that may lie along a bright road. */
+    background: var(--glass-thick);
     -webkit-backdrop-filter: var(--glass-filter);
     backdrop-filter: var(--glass-filter);
     box-shadow: var(--glass-rim);
     font-size: 11px;
-    transition: grid-template-columns 260ms cubic-bezier(0.32, 0.72, 0, 1);
+    transition: grid-template-columns 260ms var(--ease-out);
   }
 
   .credit.open {
@@ -115,8 +118,13 @@
   }
 
   .links a {
+    padding: 4px 0;
     color: var(--label-secondary);
     text-decoration: none;
+  }
+
+  .links a:focus-visible {
+    outline-offset: -5px;
   }
 
   .links a:hover {
@@ -149,8 +157,9 @@
     left: -10px;
   }
 
-  /* No room beside the price filter — sit one gap above the bottom row. */
-  @media (max-width: 820px) {
+  /* No room beside the filters: sit one gap above the bottom row. Also beside the
+     list on a small tablet or a phone on its side, where the pills hid the credit. */
+  @media (max-width: 1140px) {
     .credit {
       right: 12px;
       bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) + 6px);

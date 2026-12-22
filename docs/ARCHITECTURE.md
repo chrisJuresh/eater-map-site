@@ -59,7 +59,10 @@ src/
       MapView.svelte      Map lifecycle, events, geolocation, camera API
     ui/
       TopBar.svelte       Search + offline/install chip
-      SearchResults.svelte  Dropdown + "Go to place" geocode row
+      SearchResults.svelte  Dropdown, with "Show all on map" and "Go to place" pinned
+                            under it
+      Notice.svelte         One short message over the map (`app.notify`), sometimes
+                            with a button; the only place a failure is reported
       ZoomControls.svelte   +/− capsule, locate (arrow, blue while tracking), the
                             stations switch and the light/dark switch
       PriceFilter.svelte    Segmented All/$/$$/$$$/$$$$
@@ -267,8 +270,21 @@ src/
 
   Restaurants are smaller in a fan by how little use they are (`LOOKS`): hours unknown,
   shut at the moment, for some weeks, for good.
-  Escape closes
-  help → popups → details (which collapses the fan).
+  Escape closes one layer at a time: help → menus and pickers → popups → details
+  (which collapses the fan). A press outside an open menu only closes the menu: the map
+  ignores that same tap (`menuClosedAt`), so it never also selects a dot.
+- **Search**: Enter does what the words ask for. An exact name opens that restaurant,
+  otherwise the words are looked up as a place, and if no area is called that the top
+  match opens. A lookup is dropped if you type, choose a restaurant or move the map
+  while it runs, so a late answer never takes the map from under you.
+  `filtered` always keeps the selected restaurant, whatever is typed or filtered, but
+  the results and their count leave it out unless it matches.
+- **The phone sheet**: dragging the head down dismisses it, up opens it in full, and
+  tapping the grabber opens or folds it for those who cannot drag. In full it has one scroll, the
+  sheet's own. It keeps showing the last restaurant while it slides out (`leaving`).
+  Its height at rest is the one the free band is measured from, never the height
+  mid-drag or in full, so the map does not move under it. Map buttons the sheet or the
+  stations strip would half cover are put away until there is room.
 - **Deduped details**: each record is one restaurant merged from many Eater
   guides (`dedupe.mjs`). The title splits into `namePre`/`nameCore`/`namePost`:
   the SIMPLEST base name is bold ("**Ombra**"), the dish prefix and extra suffix
@@ -309,7 +325,9 @@ src/
   `mask-image` on the scrolling text, not a gradient over it, and the mobile
   action bar drops the desktop scrim for `background: transparent`. Colour is the iOS light-appearance
   system palette (`--label*`, `--separator*`, `--fill-*`, `--blue` #007AFF);
-  actions are blue, never filled ink. Type is SF Pro via `-apple-system` at iOS
+  actions are blue, never filled ink. `--blue` is for fills and icons: words use
+  `--blue-text`, `--green-text` and `--orange-text`, and `--label-secondary` is darker
+  than Apple's, so small text can be read on glass over a bright map (4.5:1). Type is SF Pro via `-apple-system` at iOS
   sizes (17 body / 15 subhead / 13 footnote) with negative tracking.
 - **Light and dark**: the theme follows the device until the switch under the map
   controls is used. That choice is kept in `localStorage` (`theme`), and switching back
