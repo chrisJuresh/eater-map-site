@@ -8,7 +8,7 @@
    *  pane that size always covered dots you might be reaching for. */
   import { fade } from 'svelte/transition';
   import { POPUP_EDGE_PAD, POPUP_FADE_MS, POPUP_GAP, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, clamp } from '../constants.js';
-  import { lineColorOnDark } from '../theme.js';
+  import { lineColorOnDark, lineColorOnLight } from '../theme.js';
   import StationGlyph from './StationGlyph.svelte';
 
   let { app, docked: forced = undefined } = $props();
@@ -78,7 +78,7 @@
       <span class="lines">
         {#each station.lines as line}
           <span class="line-chip">
-            <span class="line-swatch" style={`background: ${app.dark ? lineColorOnDark(line.color) : line.color};`}></span>
+            <span class="line-swatch" style={`background: ${(app.dark ? lineColorOnDark : lineColorOnLight)(line.color)};`}></span>
             {line.name}
           </span>
         {/each}

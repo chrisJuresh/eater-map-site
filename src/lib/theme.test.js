@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { contrast, lineColorOnDark } from './theme.js';
+import { contrast, lineColorOnDark, lineColorOnLight } from './theme.js';
+
+describe('lineColorOnLight', () => {
+  it('deepens the yellow that would be lost, and leaves other lines alone', () => {
+    expect(contrast(lineColorOnLight('#FFD300'), '#ffffff')).toBeGreaterThan(contrast('#FFD300', '#ffffff'));
+    for (const hex of ['#E32017', '#F3A9BB', '#95CDBA', '#000000']) expect(lineColorOnLight(hex)).toBe(hex);
+    expect(lineColorOnLight(undefined)).toBe(undefined);
+  });
+});
 
 describe('lineColorOnDark', () => {
   it('leaves a colour that already stands out alone', () => {

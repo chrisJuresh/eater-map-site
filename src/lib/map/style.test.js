@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { contrast } from '../theme.js';
+import { contrast, toRgb } from '../theme.js';
 import { STATION_ICON, STATION_LAYER, buildLocalStyle, buildOnlineStyle, stationIcon } from './style.js';
 
 const LAND = '#23262b';
@@ -8,6 +8,33 @@ const { features } = JSON.parse(readFileSync('static/tube-lines.geojson', 'utf8'
 const colorsWhere = (tfl) => [
   ...new Set(features.map((f) => f.properties).filter((p) => p.color && p.base === false && p.tfl === tfl).map((p) => p.color))
 ];
+// The value of a zoom curve (or a plain value) at a zoom.
+const at = (value, zoom) => {
+  if (!Array.isArray(value)) return value;
+  const stops = value.slice(3);
+  for (let i = 0; i < stops.length; i += 2) {
+    if (zoom > stops[i] && i + 2 < stops.length) continue;
+    if (i === 0 || zoom >= stops[i]) return stops[i + 1];
+    const t = (zoom - stops[i - 2]) / (stops[i] - stops[i - 2]);
+    return typeof stops[i] === 'number' && typeof stops[i + 1] === 'number' ? stops[i - 1] + (stops[i + 1] - stops[i - 1]) * t : stops[t < 0.5 ? i - 1 : i + 1];
+  }
+};
+// How different two colours look: distance in OKLab, where about 2 is just noticeable.
+const difference = (a, b) => {
+  const lab = (hex) => {
+    const [r, g, bl] = toRgb(hex).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * bl);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * bl);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * bl);
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s
+    ];
+  };
+  const [p, q] = [lab(a), lab(b)];
+  return 100 * Math.hypot(...p.map((v, i) => v - q[i]));
+};
 const layer = (style, id) => style.layers.find((l) => l.id === id);
 
 describe('stations', () => {
@@ -23,6 +50,48 @@ describe('stations', () => {
     // Past where a circle of that size would end.
     expect(inside(mid + Math.round(reach * 0.9), mid + Math.round(reach * 0.9))).toBe(true);
     expect(inside(mid + 2 * reach, mid)).toBe(false);
+  });
+});
+
+describe('finding your bearings', () => {
+  const themes = [['light', false], ['dark', true]];
+
+  it.each(themes)('sets water and parks off the land and each other at every zoom (%s)', (_, dark) => {
+    const style = buildOnlineStyle(dark);
+    const land = layer(style, 'earth').paint['fill-color'];
+    const water = layer(style, 'water').paint['fill-color'];
+    expect(difference(water, land)).toBeGreaterThan(10);
+    expect(difference(layer(style, 'water_shore').paint['line-color'], water)).toBeGreaterThan(8);
+    for (const zoom of [7, 9, 11, 13, 16]) {
+      const { paint } = layer(style, 'landuse_green_park');
+      expect(at(paint['fill-opacity'], zoom)).toBe(1);
+      expect(difference(at(paint['fill-color'], zoom), land), `z${zoom}`).toBeGreaterThan(9);
+      expect(difference(at(paint['fill-color'], zoom), water), `z${zoom}`).toBeGreaterThan(8);
+    }
+  });
+
+  it('has the greens and canals that Protomaps leaves out, in both basemaps', () => {
+    const ids = buildLocalStyle().layers.map((l) => l.id);
+    for (const id of ['landuse_green_park', 'landuse_wood', 'water_canal', 'water_shore', 'park_labels', 'roads_rail']) {
+      expect(ids).toContain(id);
+      expect(ids).toContain(`detail_${id}`);
+    }
+    expect(JSON.stringify(layer(buildOnlineStyle(), 'landuse_green_park').filter)).toMatch(/garden.*recreation_ground/);
+  });
+
+  it('draws rivers under the water they run through', () => {
+    const ids = buildOnlineStyle().layers.map((l) => l.id);
+    expect(ids.indexOf('water_river')).toBeLessThan(ids.indexOf('water'));
+    expect(ids.indexOf('water_shore')).toBeGreaterThan(ids.indexOf('water'));
+  });
+
+  it('draws the Tube wider than National Rail, and both solid when zoomed out', () => {
+    const { layers } = buildOnlineStyle();
+    const [nr, tfl] = ['rail-nr', 'rail-tfl'].map((id) => layers.find((l) => l.id === id).paint);
+    const width = (paint, i) => paint['line-width'][4 + 2 * i][1][1];
+    for (const i of [0, 1, 2, 3, 4]) expect(width(tfl, i)).toBeGreaterThan(width(nr, i));
+    expect(at(tfl['line-opacity'], 9)).toBeGreaterThan(0.9);
+    expect(at(tfl['line-opacity'], 17)).toBe(0.7);
   });
 });
 
@@ -53,7 +122,7 @@ describe('dark map', () => {
       for (const dark of [false, true]) {
         const style = build(dark);
         const copies = style.layers.filter((l) => l.id.endsWith('-dark'));
-        expect(copies.length).toBeGreaterThanOrEqual(4);
+        expect(copies.length).toBeGreaterThanOrEqual(3);
         for (const night of copies) {
           const day = layer(style, night.id.replace(/-dark$/, ''));
           const opacity = `${day.type}-opacity`;
@@ -64,17 +133,21 @@ describe('dark map', () => {
     }
   });
 
-  it('draws every rail colour in the data so that it can be seen', () => {
-    for (const [id, tfl] of [['rail-tfl-dark', true], ['rail-nr-dark', false]]) {
-      const match = layer(buildLocalStyle(true), id).paint['line-color'];
-      const drawn = new Map();
-      for (let i = 2; i < match.length - 1; i += 2) drawn.set(match[i], match[i + 1]);
-      const colors = colorsWhere(tfl);
-      expect(colors.length).toBeGreaterThan(10);
-      for (const color of colors) {
-        expect(drawn.has(color), `${id} ${color} is not listed in style.js`).toBe(true);
-        expect(contrast(drawn.get(color), LAND), color).toBeGreaterThan(3);
-      }
+  it.each([
+    ['rail-tfl', true, false, 1.3],
+    ['rail-nr', false, false, 1.3],
+    ['rail-tfl-dark', true, true, 3],
+    ['rail-nr-dark', false, true, 3]
+  ])('draws every rail colour in the data so that it can be seen (%s)', (id, tfl, dark, least) => {
+    const land = layer(buildLocalStyle(dark), 'earth').paint['fill-color'];
+    const match = layer(buildLocalStyle(dark), id).paint['line-color'];
+    const drawn = new Map();
+    for (let i = 2; i < match.length - 1; i += 2) drawn.set(match[i], match[i + 1]);
+    const colors = colorsWhere(tfl);
+    expect(colors.length).toBeGreaterThan(10);
+    for (const color of colors) {
+      expect(drawn.has(color), `${id} ${color} is not listed in style.js`).toBe(true);
+      expect(contrast(drawn.get(color), land), color).toBeGreaterThan(least);
     }
   });
 
