@@ -7,6 +7,11 @@ export function isDark() {
   return typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
 }
 
+/** Switch between light and dark. Remembered, unless it matches the device. */
+export function toggleTheme() {
+  window.toggleTheme?.();
+}
+
 /** Call `onChange(dark)` whenever the theme changes. Returns a stop function. */
 export function watchTheme(onChange) {
   const observer = new MutationObserver(() => onChange(isDark()));
