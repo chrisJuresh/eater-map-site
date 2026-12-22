@@ -15,7 +15,7 @@ Eater publishes hundreds of excellent London restaurant guides, but each one is 
 - **London rail overlay.** The complete network — Tube, Overground, DLR, Elizabeth line, trams, cable car, and National Rail — built from OpenStreetMap and colour-coded by official TfL line and operator brand colours, with stations and a "which lines are these?" popup on hover or tap. Always visible, even at zooms where standard basemaps drop rail entirely.
 - **Markers inside the map.** All markers draw in the map's own WebGL canvas, so they never drift against the streets, composited at a flat opacity so dense areas never darken into blobs, with the Eater 38 priced picks on top. Select one in a stack and its neighbours are pushed just far enough apart to press, easing back to their real positions as you zoom in.
 - **Open when you get there.** Places that will be closed by the time you could reach them, temporarily closed, or gone for good fade behind the open ones; pick a later time, show everything, or hide them. Counts cover open places only, and closed ones come last in search. A place that reopened under a new name can be found by either.
-- **Search and navigate.** Full-text search across names, addresses, descriptions, and guide titles; place/address geocoding via Nominatim; price-tier filter; an in-view list sorted by price tier and distance from Charing Cross; Google Maps and Citymapper directions (with an Android app intent and Play Store fallback).
+- **Search and navigate.** Full-text search across names, addresses, descriptions, and guide titles; place/address geocoding via Nominatim; a switch to show only the Eater 38, with bigger dots; an in-view list sorted by price tier and distance from Charing Cross; Google Maps and Citymapper directions (with an Android app intent and Play Store fallback).
 - **Shareable deep links.** `?r=<id>` selects a restaurant and `#zoom/lat/lon` restores the camera — written with `replaceState`, so links are shareable and work offline without polluting history; the Share button in the details panel copies them for you.
 - **Installable PWA** with Android install prompt, iOS instructions, and persistent-storage requests so the browser keeps the offline cache.
 
@@ -105,7 +105,7 @@ SvelteKit 2 / Svelte 5 (runes) · Vite 8 · MapLibre GL JS 5 · PMTiles 4 · Pro
 
 ## Status
 
-Personal project, built June–July 2026 and deployed continuously to [eater.chrisj.uk](https://eater.chrisj.uk). The in-app roadmap lists planned improvements: ratings, cuisine categories, and coverage beyond London.
+Personal project, built June–July 2026 and deployed continuously to [eater.chrisj.uk](https://eater.chrisj.uk).
 
 **Limitations:** data reflects Eater guides at scrape time (closures and opening hours are checked separately, and are unknown for some places); ratings, cuisine and prices come from Google Maps and are missing for places not yet checked; the curated dataset is private, so external contributors can build the app but not reproduce the exact deployed data without their own scrape.
 

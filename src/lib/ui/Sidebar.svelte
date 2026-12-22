@@ -37,7 +37,7 @@
     });
   });
   const listItems = $derived(inViewSorted.slice(0, IN_VIEW_LIST_LIMIT));
-  const narrowed = $derived(Boolean(app.searchText) || app.priceFilter !== 'all');
+  const narrowed = $derived(Boolean(app.searchText) || app.eater38);
   const listOverflow = $derived(Math.max(0, inViewSorted.length - IN_VIEW_LIST_LIMIT));
 
   // ---- Open or closed ------------------------------------------------------------
@@ -642,7 +642,7 @@
           <strong>{narrowed ? 'No matches in view' : 'No restaurants in view'}</strong>
           <p>Zoom out or move the map{narrowed ? ', or clear what is narrowing it down.' : '.'}</p>
           {#if narrowed}
-            <button type="button" onclick={() => ((app.query = ''), (app.priceFilter = 'all'))}>Show all restaurants</button>
+            <button type="button" onclick={() => ((app.query = ''), (app.eater38 = false))}>Show all restaurants</button>
           {/if}
         </div>
       {/if}
