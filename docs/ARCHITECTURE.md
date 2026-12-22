@@ -65,7 +65,8 @@ src/
                             with a button; the only place a failure is reported
       ZoomControls.svelte   +/− capsule, locate (arrow, blue while tracking), the
                             stations switch and the light/dark switch
-      ListToggle.svelte     Small "Eater 38" switch: everything, or only that list
+      ListToggle.svelte     Star button: everything, or only the Eater 38; its name
+                            slides out while it is on
       OpenFilter.svelte     "Open now" pill and menu: now / later / any time, and
                             whether closed places are faded or hidden
       StatusIcon.svelte     The icon in lists: clock (closes too soon), moon (closed at
@@ -92,7 +93,7 @@ src/
   a tier is a step every dot on the map takes at once, mid-pinch. Restaurants at
   one address are drawn slightly apart, by an offset that scales with the dot.
 - **The Eater 38 on their own** (`app.eater38`): the only list that can be picked out,
-  so its switch is deliberately smaller and greyer than the controls beside it. It is
+  so its button is only a star until it is on. It is
   told apart by having a price, which no other guide gives. While it is on the dots
   follow `LIST_RADIUS_STOPS`, big enough to find from across the city. Only the 38 change size
   (`radiusOf`), or switching back would flash thousands of big dots.
