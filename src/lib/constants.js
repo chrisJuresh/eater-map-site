@@ -163,12 +163,10 @@ export const LIST_RADIUS_STOPS = [
   [11, 10],
   [15, 11.5]
 ];
-/** Their one colour while they are on their own, and that of the price on them. The tube
- *  has taken most colours: this is neither a line's nor an ordinary restaurant's. */
-export const LIST_COLORS = {
-  light: { fill: '#1f2430', price: '#ffffff' },
-  dark: { fill: '#ffffff', price: '#1c1c1e' }
-};
+/** What they are painted while they are on their own: gold coins, with a dark edge that
+ *  keeps them apart from the Circle line. The tube has taken most other colours, and
+ *  red is an ordinary restaurant. The same in dark. */
+export const LIST_COLORS = { fill: '#ffc233', price: '#3a2500', edge: '#5c3c00' };
 /** How far the map fades back behind them. */
 export const LIST_VEIL_OPACITY = 0.55;
 /** Opacity of their layers then, for closed, hours unknown and open: over a faded map

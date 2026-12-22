@@ -122,7 +122,7 @@ export function wrapName(name, measure) {
 
 /** Size of the letters of a price, as a share of its dot's radius: as big as that many
  *  signs can be and stay inside the circle. */
-const PRICE_SIZES = { $: 1.25, $$: 1.05, $$$: 0.84, $$$$: 0.67 };
+const PRICE_SIZES = { $: 1.25, $$: 1.05, $$$: 0.8, $$$$: 0.63 };
 
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -895,12 +895,8 @@ export class MarkerRenderer {
     return inEater38(restaurant) ? Math.round(this.grown * 6) / 6 : 0;
   }
 
-  get listColors() {
-    return this.view.dark ? LIST_COLORS.dark : LIST_COLORS.light;
-  }
-
   inkFor(priceRange, faded, listed) {
-    const color = mixColors(markerColor(priceRange, Boolean(this.view.dark)), this.listColors.fill, listed);
+    const color = mixColors(markerColor(priceRange, Boolean(this.view.dark)), LIST_COLORS.fill, listed);
     return faded ? halfGrey(color) : color;
   }
 
@@ -963,12 +959,18 @@ export class MarkerRenderer {
     ctx.lineWidth = look.stroke;
     ctx.strokeStyle = this.inks.ring;
     ctx.stroke();
+    if (listed) {
+      ctx.globalAlpha = listed;
+      ctx.lineWidth = Math.max(1, radius * 0.11);
+      ctx.strokeStyle = LIST_COLORS.edge;
+      ctx.stroke();
+    }
 
     if (priceRange && look.label) {
       const usual = (priceRange.length >= 4 ? 0.7 : 0.8) * Math.min(radius, 12);
       const fontSize = lerp(usual, PRICE_SIZES[priceRange] * radius, listed);
       ctx.globalAlpha = look.label;
-      ctx.fillStyle = mixColors(dark && priceRange === '$$$$' ? '#1c1c1e' : '#ffffff', this.listColors.price, listed);
+      ctx.fillStyle = mixColors(dark && priceRange === '$$$$' ? '#1c1c1e' : '#ffffff', LIST_COLORS.price, listed);
       ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
