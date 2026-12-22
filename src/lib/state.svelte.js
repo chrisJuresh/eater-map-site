@@ -48,8 +48,8 @@ export class AppState {
   // Map-derived UI state
   visibleMarkerCount = $state(0);
   inView = $state.raw([]); // settled list of restaurants in the current viewport
-  // Stations-within-a-walk popup, in the order they win: the cursor's, the last
-  // tap's, then the selected restaurant's. Payload:
+  // Stations-within-a-walk popup, in the order they win: the last tap's, the
+  // selected restaurant's, then the cursor's. Payload:
   // { lng, lat, title?, x, y, w, h, gapX, flipX, flipY, stations:[{name,minutes,lines}] }
   hoverLines = $state(null);
   linesPopup = $state(null);
@@ -112,9 +112,11 @@ export class AppState {
   );
   // Switched off, the roots stay where they are and simply stop being drawn — so
   // switching back on shows the stations for whatever is still selected.
-  activeLines = $derived(
-    this.stationsPopupEnabled ? this.hoverLines || this.linesPopup || this.selectionLines : null
-  );
+  //
+  // What was pressed beats what the cursor is passing over: while a pressed place
+  // has its stations open, hovering a line leaves them where they are.
+  pinnedLines = $derived(this.linesPopup || this.selectionLines);
+  activeLines = $derived(this.stationsPopupEnabled ? this.pinnedLines || this.hoverLines : null);
   // The strip of map no chrome is covering — where a jumped-to restaurant and
   // its stations popup have to fit. Desktop's chrome sits beside the map (or in
   // a narrow gutter), so the whole container is free; mobile's is stacked over
