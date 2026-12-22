@@ -2,121 +2,142 @@
   /** How-to-install modal (shown when no native install prompt is available). */
   let { app } = $props();
 
-  function close() {
-    app.showInstallHelp = false;
-  }
+  let dialogEl = $state(null);
+
+  // A real modal: the browser keeps the focus inside it, closes it on Escape and
+  // gives the focus back to the button that opened it.
+  $effect(() => {
+    if (app.showInstallHelp && dialogEl && !dialogEl.open) dialogEl.showModal();
+  });
+
+  const steps = $derived(
+    app.isIos
+      ? ['Tap the <strong>Share</strong> button, the square with an arrow pointing up.', 'Choose <strong>Add to Home Screen</strong>, then <strong>Add</strong>.']
+      : ['Open your browser’s menu (⋮ or ≡).', 'Choose <strong>Install app</strong> or <strong>Add to Home Screen</strong>.']
+  );
 </script>
 
 {#if app.showInstallHelp}
+  <!-- Pressing the backdrop is pressing the dialog itself; Escape does the same. -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-  <div
-    class="install-help"
-    role="dialog"
-    aria-modal="true"
-    aria-label="Install for offline use"
-    onclick={close}
-    onkeydown={(event) => event.key === 'Escape' && close()}
-    tabindex="-1"
+  <dialog
+    bind:this={dialogEl}
+    aria-labelledby="install-title"
+    onclose={() => (app.showInstallHelp = false)}
+    onclick={(event) => event.target === dialogEl && dialogEl.close()}
   >
-    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-    <div class="install-help-card" onclick={(event) => event.stopPropagation()} role="document">
-      <h2>Install for offline use</h2>
-      {#if app.isIos}
-        <ol>
-          <li>Tap the <strong>Share</strong> button in Safari (square with an up arrow).</li>
-          <li>Choose <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li>
-        </ol>
-      {:else}
-        <ol>
-          <li>Open your browser menu (⋮ or ≡).</li>
-          <li>Choose <strong>Install app</strong> or <strong>Add to Home Screen</strong>.</li>
-        </ol>
-      {/if}
+    <div class="install-help-card">
+      <img src="/icons/icon-192.png" alt="" width="60" height="60" />
+      <h2 id="install-title">Keep the map on your phone</h2>
       <p class="install-help-note">
-        The map is already saved on this device{app.offlineState === 'ready' ? '' : ' (finishing download…)'}, so it works with no internet.
+        {#if app.offlineState === 'ready'}
+          It is already saved here, so it works with no internet.
+        {:else if app.offlineState === 'downloading'}
+          It is being saved now ({app.downloadPercent}%), and will then work with no internet.
+        {:else}
+          It opens like any other app, and works with no internet.
+        {/if}
       </p>
-      <button type="button" onclick={close}>Got it</button>
+      <ol>
+        {#each steps as step}
+          <!-- Our own words above, never anything typed or fetched. -->
+          <li><span>{@html step}</span></li>
+        {/each}
+      </ol>
+      <button type="button" onclick={() => dialogEl.close()}>Got it</button>
     </div>
-  </div>
+  </dialog>
 {/if}
 
 <style>
-  /* UIAlertController: dimmed backdrop, 270px vibrant card, hairline-separated
-     blue action button across the foot. */
-  .install-help {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    display: grid;
-    place-items: center;
-    padding: 20px;
-    background: rgba(0, 0, 0, 0.32);
-  }
-
-  .install-help-card {
-    overflow: hidden;
-    width: min(300px, 100%);
+  dialog {
+    width: min(340px, calc(100vw - 40px));
+    max-height: calc(100dvh - 40px);
+    margin: auto;
     padding: 0;
-    border-radius: var(--r-menu);
+    overflow: auto;
+    border: 0;
+    border-radius: var(--r-sheet);
+    color: var(--label);
     background: var(--glass-sheet);
     -webkit-backdrop-filter: var(--glass-filter);
     backdrop-filter: var(--glass-filter);
     box-shadow: var(--elev-3);
+    animation: pop-in 220ms var(--ease-out);
+  }
+
+  dialog::backdrop {
+    background: rgba(0, 0, 0, 0.36);
+  }
+
+  .install-help-card {
+    padding: 24px 22px 20px;
     text-align: center;
   }
 
-  .install-help-card h2 {
+  img {
+    display: block;
+    margin: 0 auto 12px;
+    border-radius: 14px;
+    box-shadow: var(--elev-1);
+  }
+
+  h2 {
     margin: 0;
-    padding: 19px 16px 0;
-    font-size: 17px;
-    font-weight: var(--control-weight);
+    font-size: 20px;
+    font-weight: 700;
     letter-spacing: -0.02em;
   }
 
-  .install-help-card ol {
-    margin: 8px 0 0;
-    padding: 0 18px;
+  .install-help-note {
+    margin: 6px 0 0;
+    color: var(--label-secondary);
+    font-size: 15px;
+    line-height: 1.35;
+  }
+
+  ol {
     display: grid;
-    gap: 7px;
+    gap: 14px;
+    margin: 20px 0 22px;
+    padding: 0;
     list-style: none;
     counter-reset: step;
+    font-size: 15px;
     line-height: 1.35;
-    font-size: 13px;
     text-align: left;
   }
 
-  .install-help-card li {
+  li {
     counter-increment: step;
+    display: flex;
+    gap: 12px;
   }
 
-  .install-help-card li::before {
-    content: counter(step) '. ';
-    color: var(--label-secondary);
-  }
-
-  .install-help-note {
-    margin: 10px 0 0;
-    padding: 0 18px 17px;
-    color: var(--label-secondary);
+  li::before {
+    content: counter(step);
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin-top: -2px;
+    border-radius: 50%;
+    color: var(--blue-text);
+    background: var(--blue-tint);
     font-size: 13px;
-    line-height: 1.35;
+    font-weight: 600;
   }
 
-  .install-help-card button {
+  button {
     width: 100%;
-    min-height: 44px;
+    min-height: 48px;
     border: 0;
-    border-top: 0.5px solid var(--separator-strong);
-    border-radius: 0;
-    color: var(--blue);
-    background: transparent;
+    border-radius: var(--r-full);
+    color: #fff;
+    background: var(--blue-solid);
     font-size: 17px;
     font-weight: var(--control-weight);
     cursor: pointer;
-  }
-
-  .install-help-card button:active {
-    opacity: 1;
-    background: var(--fill-tertiary);
   }
 </style>

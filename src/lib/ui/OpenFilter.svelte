@@ -1,11 +1,12 @@
 <script>
   /** "Open when?": a pill beside the price filter, and the menu it opens. */
-  import { londonInput, londonTime, whenText } from '../opening.js';
+  import { laterTime, londonInput, londonTime, whenText } from '../opening.js';
 
   let { app } = $props();
 
   let open = $state(false);
   let rootEl;
+  let pillEl;
 
   const label = $derived(
     app.when === 'now' ? 'Open now' : app.when === 'any' ? 'Any time' : `Open ${whenText(app.plannedAt, app.now)}`
@@ -18,28 +19,38 @@
   ];
 
   function choose(when) {
-    // Later starts at dinner: tonight's, or tomorrow's once that is upon us.
-    if (when === 'later' && app.plannedAt < app.now) {
-      const tonight = londonTime(`${londonInput(app.now).slice(0, 10)}T19:30`);
-      app.plannedAt = tonight > app.now + 3600000 ? tonight : tonight + 86400000;
-    }
+    if (when === 'later' && app.plannedAt < app.now) app.plannedAt = laterTime(app.now);
     app.when = when;
   }
 
   function pick(event) {
     const time = londonTime(event.currentTarget.value);
-    if (time) app.plannedAt = time;
+    // Emptied, or already past, may only be halfway through being typed.
+    if (time && time >= app.now) app.plannedAt = time;
+  }
+
+  /** Left at a time that will not do: show the one it kept. */
+  function settle(event) {
+    event.currentTarget.value = londonInput(app.plannedAt);
+  }
+
+  // Tabbed out of: a menu nobody is in should not stay over the map.
+  function onFocusOut(event) {
+    if (event.relatedTarget && !rootEl.contains(event.relatedTarget)) open = false;
   }
 
   $effect(() => {
     if (!open) return;
     const onPointerDown = (event) => {
-      if (rootEl && !rootEl.contains(event.target)) open = false;
+      if (!rootEl || rootEl.contains(event.target)) return;
+      open = false;
+      app.menuClosedAt = performance.now();
     };
     const onKeyDown = (event) => {
       if (event.key !== 'Escape') return;
       open = false;
       event.stopPropagation(); // one Escape per layer
+      pillEl?.focus();
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -50,9 +61,17 @@
   });
 </script>
 
-<div class="open-filter" bind:this={rootEl}>
+<div class="open-filter" bind:this={rootEl} onfocusout={onFocusOut}>
+  <button bind:this={pillEl} class="pill" class:active={app.when === 'later' || app.hideClosed} type="button" aria-expanded={open} aria-controls="open-filter-menu" onclick={() => (open = !open)}>
+    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+      <circle cx="12" cy="12" r="8.8" fill="none" stroke="currentColor" stroke-width="2.1" />
+      <path d="M12 7v5.2l3.4 2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+    {label}
+  </button>
+
   {#if open}
-    <div class="menu" role="group" aria-label="Opening hours filter">
+    <div class="menu" id="open-filter-menu" role="group" aria-label="Opening hours filter">
       <div class="segments">
         {#each CHOICES as [value, text]}
           <button type="button" class:active={app.when === value} aria-pressed={app.when === value} onclick={() => choose(value)}>
@@ -64,7 +83,7 @@
       {#if app.when === 'later'}
         <label class="row">
           <span>Eat at</span>
-          <input type="datetime-local" value={londonInput(app.plannedAt)} min={londonInput(app.now)} onchange={pick} />
+          <input type="datetime-local" value={londonInput(app.plannedAt)} min={londonInput(app.now)} onchange={pick} onblur={settle} />
         </label>
       {/if}
 
@@ -86,14 +105,6 @@
       </p>
     </div>
   {/if}
-
-  <button class="pill" class:active={app.when === 'later' || app.hideClosed} type="button" aria-expanded={open} onclick={() => (open = !open)}>
-    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
-      <circle cx="12" cy="12" r="8.8" fill="none" stroke="currentColor" stroke-width="2.1" />
-      <path d="M12 7v5.2l3.4 2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
-    </svg>
-    {label}
-  </button>
 </div>
 
 <style>
@@ -127,7 +138,7 @@
 
   .pill.active,
   .pill.active svg {
-    color: var(--blue);
+    color: var(--blue-text);
   }
 
   .menu {
@@ -144,6 +155,8 @@
     -webkit-backdrop-filter: var(--glass-filter);
     backdrop-filter: var(--glass-filter);
     box-shadow: var(--glass-rim), var(--elev-2);
+    transform-origin: 60px 100%;
+    animation: pop-in 180ms var(--ease-out);
   }
 
   /* The same segmented control as the price filter, inset in the menu. */
@@ -163,8 +176,15 @@
     padding: 0;
     color: var(--label);
     background: transparent;
+    position: relative;
     font-size: var(--control-font);
     cursor: pointer;
+  }
+
+  .segments button::after {
+    content: '';
+    position: absolute;
+    inset: -6px 0;
   }
 
   .segments button.active {
@@ -189,7 +209,7 @@
     padding: 0 8px;
     border: 0;
     border-radius: 9px;
-    color: var(--blue);
+    color: var(--blue-text);
     background: var(--fill-secondary);
     font: inherit;
     font-size: 16px; /* any smaller and iOS zooms the page in on focus */
@@ -234,5 +254,15 @@
     color: var(--label-secondary);
     font-size: 13px;
     line-height: 1.35;
+  }
+
+  /* A narrow map beside the list (a phone on its side, a small tablet): open towards
+     the middle, or the menu runs off the map's edge. */
+  @media (min-width: 821px) and (max-width: 1140px) {
+    .menu {
+      left: auto;
+      right: 0;
+      transform-origin: calc(100% - 60px) 100%;
+    }
   }
 </style>

@@ -1,9 +1,9 @@
 <script>
-  import { onMount } from 'svelte';
-  import { replaceState } from '$app/navigation';
+  import { onMount, tick as settled, untrack } from 'svelte';
+  import { pushState, replaceState } from '$app/navigation';
   import { MOBILE_LAYOUT_MAX_WIDTH, MOBILE_SEARCH_VISIBLE_RESULTS } from '$lib/constants.js';
   import { loadRestaurants } from '$lib/data.js';
-  import { geocodePlace } from '$lib/geocode.js';
+  import { geocodePlace, isArea } from '$lib/geocode.js';
   import { buildAppUrl, parseUrlState, serializeView } from '$lib/urlState.js';
   import { AppState } from '$lib/state.svelte.js';
   import { watchTheme } from '$lib/theme.js';
@@ -13,6 +13,7 @@
   import ZoomControls from '$lib/ui/ZoomControls.svelte';
   import OpenFilter from '$lib/ui/OpenFilter.svelte';
   import PriceFilter from '$lib/ui/PriceFilter.svelte';
+  import Notice from '$lib/ui/Notice.svelte';
   import MapCredit from '$lib/ui/MapCredit.svelte';
   import LinesPopup from '$lib/ui/LinesPopup.svelte';
   import RoadmapMenu from '$lib/ui/RoadmapMenu.svelte';
@@ -21,6 +22,7 @@
 
   const app = new AppState();
   let mapView;
+  let topBar;
 
   // Deep link (?r=<id> and #zoom/lat/lon) — parsed before the map is created so a
   // shared view/restaurant wins over the automatic home view. Client-only app
@@ -74,9 +76,13 @@
       }
     };
     const onKeyDown = (event) => {
-      if (event.key !== 'Escape') return;
-      if (app.showInstallHelp) app.showInstallHelp = false;
-      else if (app.linesPopup || app.hoverLines) {
+      if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.target.closest?.('input, dialog')) {
+        event.preventDefault();
+        topBar?.focus();
+        return;
+      }
+      if (event.key !== 'Escape' || app.showInstallHelp) return; // the dialog closes itself
+      if (app.linesPopup || app.hoverLines) {
         app.linesPopup = null;
         app.hoverLines = null;
       } else if (app.selected) app.closeDetails();
@@ -88,6 +94,7 @@
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     window.addEventListener('appinstalled', onAppInstalled);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('popstate', onPopState);
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
       navigator.serviceWorker.ready
@@ -97,11 +104,15 @@
 
     // What is open changes with the clock. Phones freeze timers in the background, so
     // coming back to the app checks it too.
-    const tick = () => (app.now = Date.now());
+    const tick = () => {
+      app.now = Date.now();
+      // The app can sit in the background for days: a dinner that has been is not "later".
+      if (app.when === 'later' && app.plannedAt < app.now) app.when = 'now';
+    };
     const clock = setInterval(tick, 30000);
     document.addEventListener('visibilitychange', tick);
 
-    load();
+    loaded = load();
 
     return () => {
       clearInterval(clock);
@@ -113,11 +124,16 @@
       window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
       window.removeEventListener('appinstalled', onAppInstalled);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('popstate', onPopState);
       if ('serviceWorker' in navigator) navigator.serviceWorker.removeEventListener('message', onServiceWorkerMessage);
     };
   });
 
+  let loaded = Promise.resolve(); // settles when the restaurants are in, or have failed
+
   async function load() {
+    app.loading = true;
+    app.loadError = '';
     try {
       const { restaurants, stats } = await loadRestaurants();
       app.setRestaurants(restaurants, stats);
@@ -126,11 +142,13 @@
         const restaurant = app.byId.get(pendingRestaurantId);
         pendingRestaurantId = null;
         if (restaurant) {
+          linked = restaurant;
           app.select(restaurant);
           // A shared view hash wins; otherwise jump straight to the restaurant.
           if (!urlState.view) mapView?.flyToRestaurant(restaurant, { jump: true });
         } else {
-          writeUrl(); // unknown id — drop it from the URL
+          writeUrl(); // unknown id: drop it from the URL
+          app.notify('That restaurant is no longer on the map');
         }
       }
     } catch (error) {
@@ -141,11 +159,30 @@
   }
 
   // ---- URL sync (replaceState — no history spam, works offline) -----------------
+  // The one entry that is added: on a phone, opening the details adds one, so that Back
+  // closes them. Closing them any other way goes back too, so it never leaves a spare.
+  const isSheetEntry = (state) => Boolean(state?.['sveltekit:states']?.sheet);
+  let onSheetEntry = typeof window !== 'undefined' && isSheetEntry(window.history.state); // true after a reload
+  let goingBack = false;
+  let linked = null; // opened by the link itself: Back belongs to wherever that was
+
   function writeUrl() {
+    if (goingBack) return; // onPopState writes it, on the entry it lands on
     try {
       // pendingRestaurantId keeps a shared ?r= alive while the data is still
       // loading (the home-view moveend fires before the 4 MB fetch resolves).
-      replaceState(buildAppUrl({ restaurantId: app.selected?.id ?? pendingRestaurantId ?? null, viewHash }), {});
+      const id = app.selected?.id ?? pendingRestaurantId ?? null;
+      const url = buildAppUrl({ restaurantId: id, viewHash });
+      if (app.selected !== linked) linked = null;
+      if (app.selected && app.mobileLayout && !onSheetEntry && !linked) {
+        pushState(url, { sheet: true });
+        onSheetEntry = true;
+      } else if (!id && onSheetEntry) {
+        goingBack = true;
+        window.history.back();
+      } else {
+        replaceState(url, onSheetEntry ? { sheet: true } : {});
+      }
     } catch {
       // router not ready yet — the next moveend/selection will retry
     }
@@ -153,8 +190,29 @@
 
   $effect(() => {
     app.selected;
-    writeUrl();
+    // The router's own address is reactive: tracked, this would write halfway through a Back.
+    untrack(writeUrl);
   });
+
+  function onPopState({ state }) {
+    if (!state) return; // someone edited the address
+    // The router hears this event too, and has to have finished with it first.
+    setTimeout(() => {
+      const mine = goingBack;
+      goingBack = false;
+      onSheetEntry = isSheetEntry(state);
+      if (!mine && !onSheetEntry && app.selected) return app.closeDetails();
+      if (!mine && onSheetEntry && !app.selected) {
+        const restaurant = app.byId.get(parseUrlState(window.location.href).restaurantId);
+        if (restaurant) {
+          app.select(restaurant);
+          if (!app.inView.includes(restaurant)) mapView?.flyToRestaurant(restaurant);
+          return;
+        }
+      }
+      writeUrl();
+    });
+  }
 
   function onViewChange({ zoom, lat, lon }) {
     viewHash = serializeView(zoom, lat, lon);
@@ -162,8 +220,10 @@
   }
 
   // ---- Actions -------------------------------------------------------------------
-  function selectFromSearch(restaurant) {
+  async function selectFromSearch(restaurant) {
     app.select(restaurant);
+    blurOnPhone();
+    await settled(); // the sheet is up and the list has shrunk: land between them
     mapView?.flyToRestaurant(restaurant);
   }
 
@@ -171,23 +231,94 @@
     app.select(restaurant);
   }
 
-  // Enter / search icon: geocode the typed place or address and fly there
-  // (online). Offline, fall back to the top matching restaurant.
+  // Enter. A restaurant's own name opens it; anything else may be a place or an
+  // address, so go there (online), or failing that to the top match.
   async function goToSearch() {
-    const q = app.query.trim();
+    const q = app.searchText;
     if (!q) return;
+    await loaded; // asked before the restaurants arrived, it could only be a place
+    if (q !== app.searchText) return;
+    const named = app.searchResults.find((r) => [r.name, r.nameCore, r.nowCalled].some((name) => name?.toLowerCase() === q));
+    if (named) return selectFromSearch(named);
+    if (await goToPlace({ orMatch: app.searchResults.length > 0 })) return;
+    if (app.searchResults.length) selectFromSearch(app.searchResults[0]);
+  }
+
+  // One lookup counts, the latest. Choosing a restaurant or moving the map while it is
+  // out calls it off: a late answer must not take the map from under you.
+  let lookup = 0;
+  function cancelLookup() {
+    lookup += 1;
+    app.findingPlace = false;
+  }
+
+  $effect(() => {
+    app.selected;
+    app.query;
+    cancelLookup();
+  });
+
+  function onUserMove() {
+    cancelLookup();
+    // On a phone the list covers the map's buttons. Moving the map is done with it;
+    // the words stay, and the field brings it back.
+    if (app.mobileLayout && !app.selected && app.searchText) {
+      app.resultsHidden = true;
+      blurOnPhone();
+    }
+  }
+
+  /** Fly to the place the search names. True when there is nothing left to do: it is
+   *  there, or it was called off. `orMatch`: some restaurant matches too, so only a real
+   *  area will do, and not finding one needs no message. */
+  async function goToPlace({ orMatch = false } = {}) {
+    const q = app.query.trim();
+    if (!q) return false;
+    let problem = `Couldn’t find a place called “${q}”`;
     if (navigator.onLine) {
+      const mine = ++lookup;
+      app.findingPlace = true;
       try {
         const place = await geocodePlace(q);
-        if (place) {
+        if (mine !== lookup) return true;
+        if (place && (!orMatch || isArea(place))) {
+          // The words were a place, not a filter: left in, they would hide every
+          // restaurant there that does not happen to contain them.
+          app.query = '';
+          app.closeDetails();
+          blurOnPhone();
           mapView?.flyToPlace(place);
-          return;
+          return true;
         }
       } catch {
-        // fall through to the restaurant fallback
+        if (mine !== lookup) return true;
+        problem = 'Couldn’t look up places just now. Try again in a moment.';
+      } finally {
+        if (mine === lookup) app.findingPlace = false;
       }
+    } else {
+      problem = 'Looking up places needs the internet';
     }
-    if (app.searchResults.length) selectFromSearch(app.searchResults[0]);
+    if (!orMatch) {
+      blurOnPhone(); // the message is where the keyboard would be
+      app.notify(problem);
+    }
+    return false;
+  }
+
+  function showAllOnMap() {
+    app.closeDetails();
+    app.resultsHidden = true;
+    app.activeResult = -1;
+    blurOnPhone();
+    // Not the ones shut for good: they would only widen the view.
+    const going = app.filtered.filter((r) => app.statuses.get(r)?.state !== 'gone');
+    mapView?.flyToAll(going.length ? going : app.filtered);
+  }
+
+  /** The keyboard covers half a phone, so put it away once a search has an answer. */
+  function blurOnPhone() {
+    if (app.mobileLayout) document.activeElement?.blur?.();
   }
 
   async function install() {
@@ -208,30 +339,36 @@
 </svelte:head>
 
 <main class="app-shell">
+  {#if app.mobileLayout && !app.selected}<h1 class="sr-only">Eater Restaurant Map</h1>{/if}
   <section
     class="map"
     class:offline={!app.online}
     style={`--topbar-height: ${app.topbarHeight}px; --mobile-search-visible-results: ${MOBILE_SEARCH_VISIBLE_RESULTS};`}
   >
-    <MapView bind:this={mapView} {app} initialView={urlState.view} {onViewChange} />
+    <MapView bind:this={mapView} {app} initialView={urlState.view} {onViewChange} {onUserMove} />
 
     {#if app.loading}
-      <div class="state-pill">Loading</div>
+      <div class="state-pill" role="status"><span class="spinner" aria-hidden="true"></span>Loading restaurants</div>
     {:else if app.loadError}
-      <div class="state-pill error">{app.loadError}</div>
+      <div class="state-card" role="alert">
+        <strong>The restaurants didn’t load</strong>
+        <p>{app.online ? 'Something went wrong on the way.' : 'You are offline, and they are not saved on this device yet.'}</p>
+        <button type="button" onclick={() => (loaded = load())}>Try again</button>
+      </div>
     {/if}
 
-    <TopBar {app} onGoToSearch={goToSearch} onInstall={install} />
-    <SearchResults {app} onSelect={selectFromSearch} onGoToSearch={goToSearch} />
+    <TopBar bind:this={topBar} {app} onGoToSearch={goToSearch} onInstall={install} onSelect={selectFromSearch} />
+    <SearchResults {app} onSelect={selectFromSearch} onGoToPlace={() => goToPlace()} onShowAll={showAllOnMap} />
     <ZoomControls {app} onZoom={(d) => mapView?.zoomBy(d)} onLocate={() => mapView?.locate({ restart: true })} />
     <div class="filters">
       <PriceFilter {app} />
       <OpenFilter {app} />
     </div>
-    <RoadmapMenu />
+    <RoadmapMenu {app} />
     <LinesPopup {app} />
 
     <MapCredit {app} />
+    <Notice {app} />
   </section>
 
   <Sidebar {app} onSelectFromList={selectFromList} />
@@ -281,10 +418,73 @@
     box-shadow: var(--glass-rim), var(--elev-2);
     font-size: var(--control-font);
     font-weight: var(--control-weight);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    white-space: nowrap;
+    /* Not for a load that is over in a blink. */
+    animation: appear 200ms ease 250ms backwards;
   }
 
-  .state-pill.error {
-    color: var(--red);
+  .spinner {
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--fill-secondary);
+    border-top-color: var(--blue);
+    border-radius: 50%;
+    animation: spin 800ms linear infinite;
+  }
+
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .state-card {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 20;
+    width: min(300px, calc(100% - 40px));
+    padding: 20px;
+    border-radius: var(--r-card);
+    background: var(--glass-thick);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+    box-shadow: var(--glass-rim), var(--elev-2);
+    text-align: center;
+  }
+
+  .state-card strong {
+    font-size: 17px;
+    font-weight: 600;
+  }
+
+  .state-card p {
+    margin: 4px 0 16px;
+    color: var(--label-secondary);
+    font-size: 15px;
+    line-height: 1.35;
+  }
+
+  .state-card button {
+    min-height: var(--control-h-sm);
+    padding: 0 24px;
+    border: 0;
+    border-radius: var(--r-full);
+    color: #fff;
+    background: var(--blue-solid);
+    font-size: var(--control-font);
+    font-weight: var(--control-weight);
+    cursor: pointer;
   }
 
   .filters {
