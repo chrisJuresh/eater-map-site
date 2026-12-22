@@ -59,7 +59,7 @@
 
   // ---- What Google Maps says of it ------------------------------------------------
   const google = $derived(selected?.google);
-  const price = $derived(selected ? [priceTier(selected), google?.spend].filter(Boolean).join(' ') : '');
+  const price = $derived(selected ? priceTier(selected) : '');
 
   // ---- Descriptions (already sorted in the data: 38-best first, then longest) ---
   // Google's one line comes after Eater's, and always says whose it is.
@@ -380,7 +380,8 @@
         >
       {/if}
       {#if google?.kind}<span>{google.kind}</span>{/if}
-      {#if price}<span class="whole">{price}</span>{/if}
+      {#if price}<span>{price}</span>{/if}
+      {#if google?.spend}<span class="whole">{google.spend}</span>{/if}
       {#if selected.openFor}<span>{selected.openFor}</span>{/if}
     </div>
     </div>
