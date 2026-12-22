@@ -137,7 +137,7 @@ export const ROUGH_FAR_MINUTES_PER_ROOT_KM = 10;
 export const TRAVEL_IGNORE_MINUTES = 120;
 
 // ---- Within a travel time --------------------------------------------------------
-/** Minutes: where the slider starts and ends, its step, and what it opens on. */
+/** Minutes: where the dial starts and ends, its step, and what it opens on. */
 export const WITHIN_MIN = 10;
 export const WITHIN_MAX = 90;
 export const WITHIN_STEP = 5;
@@ -149,6 +149,8 @@ export const FAR_MIN_RADIUS = 2;
 /** How quickly the edge moves to a new time (per second), and how many minutes wide the
  *  band of half-sized dots along it is while it does. */
 export const WITHIN_SWEEP_RATE = 7;
+/** …and the most minutes it covers in a second, so that a long way is a wave and not a pop. */
+export const WITHIN_SWEEP_PACE = 140;
 export const WITHIN_SWEEP_BAND = 12;
 
 // ---- Canvas markers ----------------------------------------------------------

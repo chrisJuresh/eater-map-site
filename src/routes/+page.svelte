@@ -433,7 +433,7 @@
     <TopBar bind:this={topBar} {app} onGoToSearch={goToSearch} onInstall={install} onSelect={selectFromSearch} />
     <SearchResults {app} onSelect={selectFromSearch} onGoToPlace={() => goToPlace()} onShowAll={showAllOnMap} />
     <ZoomControls {app} onZoom={(d) => mapView?.zoomBy(d)} onLocate={() => mapView?.locate({ restart: true })} />
-    <div class="filters">
+    <div class="filters" class:taken={app.reachOpen}>
       <OpenFilter {app} />
       <TravelFilter {app} onLocate={() => mapView?.locate({ restart: true })} />
       <ListToggle {app} onMap={(r) => mapView?.isOnMap(r) ?? true} onShowAll={showAllOnMap} />
@@ -569,6 +569,17 @@
     align-items: center;
     gap: 8px;
     pointer-events: none;
+  }
+
+  /* The travel time's dial has the whole row while it is open. */
+  .filters > :global(*) {
+    transition: opacity 160ms ease, visibility 0s;
+  }
+
+  .filters.taken > :global(:not(.travel-filter)) {
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 120ms ease, visibility 0s 120ms;
   }
 
   @media (max-width: 820px) {
