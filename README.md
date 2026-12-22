@@ -66,7 +66,7 @@ Configuration (`.env.example`):
 | Variable | Purpose |
 |---|---|
 | `VITE_PROTOMAPS_KEY` | Protomaps API key for online global tiles (CORS/domain-restricted). Without it the app still works in offline mode with the bundled GB tiles. |
-| `GOOGLE_PLACES_KEY` | Only for `data-pipeline/scripts/refresh-status.mjs`, which re-checks closures and opening hours within Google's free allowance. Never needed by the app or the build. |
+| `GOOGLE_PLACES_KEY` | Only for `data-pipeline/scripts/refresh-status.mjs`, which re-checks closures, opening hours, ratings, cuisine, prices and descriptions within Google's free allowance. Never needed by the app or the build. |
 | `DATA_REPO_TOKEN` | Fine-grained read-only GitHub PAT used by `scripts/fetch-data.mjs` to pull the private dataset at build time. Not needed if `data/restaurants.raw.json` is already present. |
 
 Asset regeneration scripts (each needs internet once; outputs are committed):
@@ -107,6 +107,6 @@ SvelteKit 2 / Svelte 5 (runes) · Vite 8 · MapLibre GL JS 5 · PMTiles 4 · Pro
 
 Personal project, built June–July 2026 and deployed continuously to [eater.chrisj.uk](https://eater.chrisj.uk). The in-app roadmap lists planned improvements: ratings, cuisine categories, and coverage beyond London.
 
-**Limitations:** data reflects Eater guides at scrape time (closures and opening hours are checked separately, and are unknown for some places); price tiers exist only for the 38 entries Eater prices; the curated dataset is private, so external contributors can build the app but not reproduce the exact deployed data without their own scrape.
+**Limitations:** data reflects Eater guides at scrape time (closures and opening hours are checked separately, and are unknown for some places); ratings, cuisine and prices come from Google Maps and are missing for places not yet checked; the curated dataset is private, so external contributors can build the app but not reproduce the exact deployed data without their own scrape.
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, tiles by [Protomaps](https://protomaps.com). Restaurant editorial content belongs to Eater; this is an unaffiliated personal project.

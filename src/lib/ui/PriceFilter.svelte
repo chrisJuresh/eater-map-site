@@ -4,7 +4,7 @@
   /** Segmented price filter, in the filters row at the bottom left of the map. */
   let { app } = $props();
 
-  // Few places have a price, so a price can empty the map. Say how many it leaves.
+  // Not every place has a price, so a price can empty the map. Say how many it leaves.
   function choose(price) {
     app.priceFilter = price;
     if (price === 'all') {

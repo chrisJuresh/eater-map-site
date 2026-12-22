@@ -121,6 +121,12 @@ src/
   `data-pipeline/scripts/refresh-status.mjs`, which re-checks a few places a day
   against Google. That script must never cost money: read its header before
   touching its caps or its field mask.
+- **What Google Maps says** (rating, kind of food, price, one line of description)
+  comes back with the same calls and sits under `google` in the same record, so it
+  fills in as places are checked. The panel credits it to Google Maps. `priceTier` in
+  `data.js` is Eater's price or else Google's, and is what the filter, the list and
+  the panel use; the DOTS use only `priceRange`, Eater's own, because there a colour
+  and a label mark Eater's 38 picks. The list's order goes by Eater's price too.
 - **Rail overlay**: grey base of every track; National Rail (operator brand
   colours, taken slightly toward grey and white) below TfL lines (their own
   colours), each group over a white casing so crossings are cased off; stations

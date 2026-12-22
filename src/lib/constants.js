@@ -188,11 +188,7 @@ export const FAN_EDGE_PAD = 12;
 export const PRICES = ['all', '$', '$$', '$$$', '$$$$'];
 
 export const ROADMAP_ITEMS = [
-  'Add rating information',
-  'Add Google Maps cuisine categories',
-  'Add Google Maps descriptions',
   'Validate existing data against Google Maps',
-  'Use Google Maps price ranges',
   'Add other countries',
   'Expand to a larger database'
 ];
