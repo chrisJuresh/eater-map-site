@@ -54,6 +54,8 @@ src/
                           markers.js: sprites, flat-opacity groups, patches
       fan.js              Pure geometry: which overlapping dots open into a fan
                           at a zoom, and where each one goes
+      names.js            Pure geometry: which of the Eater 38 have room for their
+                          name, and on which side
       hoverIntent.js      When the cursor gets to open the stations pane: at rest on
                           rail, not in passing (no map in it, tested)
       MapView.svelte      Map lifecycle, events, geolocation, camera API
@@ -96,7 +98,11 @@ src/
   so its button is only a star until it is on. It is
   told apart by having a price, which no other guide gives. While it is on the dots
   follow `LIST_RADIUS_STOPS`, big enough to find from across the city. Only the 38 change size
-  (`radiusOf`), or switching back would flash thousands of big dots.
+  (`radiusOf`), or switching back would flash thousands of big dots. They are also one
+  colour with a star, whatever their price; the rest of the map fades back under a veil
+  drawn in the dots' own layer, so the map's style is not touched; and each is named
+  where its name covers no dot and no other name (`names.js`). A name is pressed like its
+  dot. All of it eases in and out with `grown`.
 - **Nothing snaps**: anything about a dot that differs from rest (pushed aside by a
   fan, grown by selection) lives in `MarkerRenderer.motion` and
   springs to its target. Change the target and let it travel; do not write a

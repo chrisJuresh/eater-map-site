@@ -149,6 +149,13 @@ export const LIST_RADIUS_STOPS = [
   [11, 9],
   [15, 11]
 ];
+/** Their one colour while they are on their own. */
+export const LIST_COLOR = '#e8472f';
+/** How far the map fades back behind them. */
+export const LIST_VEIL_OPACITY = 0.55;
+/** Opacity of their layers then, for closed, hours unknown and open: over a faded map
+ *  they can be plainer than usual and still be the quieter ones. */
+export const LIST_LAYER_OPACITY = [0.5, 0.75, 1];
 export const SELECTED_MARKER_RADIUS = 14;
 /** How far the selected dot's rings reach beyond its radius: its white one, then a
  *  dark one that no other dot has. */
@@ -206,13 +213,21 @@ export function markerColor(priceRange, dark = false) {
   return '#ef5a43';
 }
 
-/** The same colour half way to its own grey, for a restaurant that is closed. */
-export function closedColor(priceRange, dark = false) {
-  const hex = markerColor(priceRange, dark);
-  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+/** A colour half way to its own grey, for a restaurant that is closed. */
+export function halfGrey(hex) {
+  const rgb = channels(hex);
   const grey = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
-  return `rgb(${rgb.map((c) => Math.round((c + grey) / 2)).join(', ')})`;
+  return toHex(rgb.map((c) => (c + grey) / 2));
 }
+
+/** `share` of the way from one colour to another. */
+export function mixColors(from, to, share) {
+  const target = channels(to);
+  return toHex(channels(from).map((c, i) => c + (target[i] - c) * share));
+}
+
+const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const toHex = (rgb) => `#${rgb.map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`;
 
 export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
