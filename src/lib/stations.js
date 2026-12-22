@@ -9,6 +9,7 @@
 // in, and queryRenderedFeatures can only see what is drawn.
 
 import { assetUrl } from './assets.js';
+import { flatten, metresAcross, onSouthBank } from './river.js';
 import {
   STATION_LIST_MAX,
   STATION_MINUTES_FLOOR,
@@ -76,9 +77,15 @@ export function stationsWithin(
   if (!root || !Number.isFinite(root.lat) || !Number.isFinite(root.lon) || !Array.isArray(stations)) return [];
   const radius = walkRadiusMetres(maxMinutes);
   const near = [];
+  const at = flatten(root);
+  const south = onSouthBank(at);
   for (const station of stations) {
     if (!station?.lines?.length) continue;
-    const metres = metresBetween(root, station);
+    let metres = metresBetween(root, station);
+    if (metres > radius) continue;
+    // One across the river is as far as the nearest bridge makes it.
+    const there = flatten(station);
+    if (onSouthBank(there) !== south) metres = metresAcross(at, there);
     if (metres > radius) continue;
     near.push({ ...station, metres, minutes: walkMinutes(metres) });
   }

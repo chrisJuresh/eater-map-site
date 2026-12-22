@@ -38,7 +38,9 @@ src/
     opening.js            Will it be open when you get there? Hours, closures and
                           the words for them (pure, tested)
     journey.js            How long it takes to get there: a search of London's rail
-                          graph, on the device, for every restaurant at once (tested)
+                          and buses, on the device, for every restaurant at once (tested)
+    service.js            TfL's line status: which lines are shut or delayed now (tested)
+    river.js              Which bank of the Thames, and how far round by a bridge (tested)
     theme.js              Reads that choice for the canvas and the map; lightens
                           rail colours for a dark ground
     links.js              Google Maps / Citymapper (Android intent) / share URLs
@@ -77,6 +79,9 @@ src/
                             stations switch and the light/dark switch
       ListToggle.svelte     Star button: everything, or only the Eater 38; its name
                             slides out while it is on
+      TravelFilter.svelte   Places within a travel time of you: a round button that opens
+                            out to say the time, and a menu with its slider
+      JourneyTime.svelte    "🚆 34 min" on a restaurant, opposite its opening hours
       OpenFilter.svelte     "Open now" pill and menu: now / later / any time, and
                             whether closed places are faded or hidden
       StatusIcon.svelte     The icon in lists: clock (closes too soon), moon (closed at
@@ -135,18 +140,37 @@ src/
   and cut out beneath it (`prepareGroup`'s `above`), or a cross would show through a
   see-through open dot and seem to be about it. All stay tappable (an open dot wins a
   tie) because the data can be wrong. Counts leave out the closed ones, not the unknown.
-- **Journey times** (`journey.js`): the quickest of walking, a bus, and rail with
-  either of those at each end. Never driving. One search of `static/journeys.json` from
-  where you are gives every station, then every restaurant is the best station near
-  it; it is worked out again when you move 100 m or the hour changes, not at every
-  tick. It runs on the device so it works offline, covers all the restaurants at
-  once, and sends your position to nobody. `data-pipeline/scripts/build-journeys.mjs`
-  makes the file from TfL's open data. It knows how often trains run by the hour and
-  the kind of day, but not today's delays. Checked against TfL's journey planner on
-  159 trips across London at four times of the week: the `BUS_`, `RAIL_` and
-  `JOURNEY_` constants were fitted to half, and on the other half it is typically
-  4 minutes out (86% within 10) and 2 minutes cautious on average. The guess from
-  distance alone it replaced was typically 10 out, and 9 too quick on average. Outside London it is a guess from the distance.
+- **Within a travel time**: the places further off keep their colour but shrink to specks
+  on the lowest layer, so what you can reach stands out as an island around you without
+  anything being recoloured or added. Smaller than a closed dot, which is grey: the two
+  must not be taken for each other. `MarkerRenderer.edge` is the travel time in force,
+  one number easing to the one chosen (or past the end of the slider for off), and
+  each dot's size follows from how far it is from that edge, so dragging the slider
+  sweeps the edge across the map. Search and the in-view list put the reachable first.
+- **Journey times** (`journey.js`): the quickest of walking, any bus, and any train, with
+  changes between them. Never driving. One search of `static/journeys.json` from where
+  you are gives every station and bus stop, then every restaurant is the best of those
+  near it. It runs on the device, so it works offline, covers all the restaurants at
+  once, and sends your position to nobody; in a worker, so the map does not stop for
+  it. It is worked out again when you move 100 m, on the half hour, and when TfL's line
+  status changes, and the last answer stands until the next is in. Before the first,
+  and outside London, it is a guess from the distance.
+  `data-pipeline/scripts/build-journeys.mjs` makes the file from TfL's open data: every
+  bus route and rail line, the minutes between stops, and how many run in each hour of
+  a weekday, Saturday and Sunday. It holds no timetable, so a wait is half the gap
+  between trains or buses, and several bus routes over the same road count as one that
+  comes more often. The only thing asked for live is TfL's line status (`service.js`),
+  for lines that are shut or delayed; bus diversions are not known about.
+- **Walking distance** is the straight line times 1.3, but by way of the nearest
+  bridge or foot tunnel when the Thames is between (`river.js`): Wapping to
+  Rotherhithe is 400 m of water and two miles on foot.
+- **How close journey times come** to TfL's own planner, on 204 trips across London at six
+  times of the week which took no part in fitting the constants: typically 3.5 minutes
+  out, 93% within 10, and no lean either way. Rail alone with buses guessed from the
+  distance was 4.4 and 89%; the distance alone, before that, about 10 and 54%. Walking
+  keeps the pace and factor of the stations list, which are within half a minute of
+  TfL's on average over 87 walks: left free, the fit slows walking down to make up for
+  something else, and a stroll round the corner then comes out a quarter too long.
 - **Status data**: `data/place-status.json`, from the private data repo, holds
   closures, renames and hours by Eater entry id; `scripts/dedupe.mjs` joins it on
   through `scripts/place-status.mjs`. Listed under every id of a merged restaurant, it survives a

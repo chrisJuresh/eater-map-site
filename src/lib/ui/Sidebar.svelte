@@ -1,9 +1,10 @@
 <script>
   import { tick } from 'svelte';
-  import { CENTRAL_LONDON, DESCRIPTION_VISIBLE_LINES, IN_VIEW_LIST_LIMIT, hasCoordinates } from '../constants.js';
+  import { CENTRAL_LONDON, DESCRIPTION_VISIBLE_LINES, IN_VIEW_LIST_LIMIT, TRAVEL_IGNORE_MINUTES, hasCoordinates } from '../constants.js';
   import { closedRank, distanceMeters, priceTier } from '../data.js';
   import { buildShareUrl, getCitymapperUrl, getGoogleMapsUrl } from '../links.js';
   import { holidayCaveat, statusText, weekHours } from '../opening.js';
+  import JourneyTime from './JourneyTime.svelte';
   import StatusIcon from './StatusIcon.svelte';
 
   /**
@@ -27,14 +28,14 @@
   const citymapperUrl = $derived(selected ? getCitymapperUrl(selected, app.userLocation, app.isAndroid) : '');
 
   // ---- In-view list ------------------------------------------------------------
-  // Order: open places before closed ones; then $$ first, then $, $$$, $$$$, then the unpriced rest — each group by
+  // Order: places within the travel time asked for, if one is; open places before closed ones; then $$ first, then $, $$$, $$$$, then the unpriced rest — each group by
   // distance from central London (Charing Cross).
   const PRICE_RANK = { $$: 0, $: 1, $$$: 2, $$$$: 3 };
   const priceRank = (r) => (r.priceRange in PRICE_RANK ? PRICE_RANK[r.priceRange] : 4);
   const inViewSorted = $derived.by(() => {
     const items = app.inView.filter((r) => hasCoordinates(r));
     return [...items].sort((a, b) => {
-      const rank = closedRank(app.statuses.get(a)) - closedRank(app.statuses.get(b)) || priceRank(a) - priceRank(b);
+      const rank = app.isFar(a) - app.isFar(b) || closedRank(app.statuses.get(a)) - closedRank(app.statuses.get(b)) || priceRank(a) - priceRank(b);
       if (rank) return rank;
       const distance = distanceMeters(CENTRAL_LONDON, a) - distanceMeters(CENTRAL_LONDON, b);
       if (distance) return distance;
@@ -48,6 +49,11 @@
   // ---- Open or closed ------------------------------------------------------------
   const status = $derived(selected ? app.statuses.get(selected) : null);
   const statusLine = $derived(status ? statusText(status) : null);
+  // Not for a place that has gone, nor from the other end of the country.
+  const journey = $derived.by(() => {
+    const found = selected && status?.state !== 'gone' && app.journeysKnown ? app.journeys.get(selected) : null;
+    return found && found.minutes <= TRAVEL_IGNORE_MINUTES ? found : null;
+  });
   const caveat = $derived(selected && status ? holidayCaveat(selected, status) : '');
   const week = $derived(selected && status?.state !== 'gone' && status?.state !== 'paused' ? weekHours(selected, app.now) : []);
   const checked = $derived(
@@ -483,6 +489,7 @@
     {/if}
     {#if statusLine}
       <div class="status {status.state}">
+        <div class="now">
         <button type="button" disabled={!week.length} aria-expanded={week.length ? weekOpen : undefined} onclick={() => (weekOpen = !weekOpen)}>
           <strong>{statusLine.lead}</strong>{#if statusLine.rest}<span>{statusLine.rest}</span>{/if}
           {#if week.length}
@@ -491,6 +498,8 @@
             </svg>
           {/if}
         </button>
+        {#if journey}<JourneyTime {journey} />{/if}
+        </div>
         {#if selected.mayHaveClosed}<p class="doubt">May have closed: check before you go</p>{/if}
         {#if caveat}<p>{caveat}: hours may differ</p>{/if}
         {#if status.state === 'gone' || status.state === 'paused'}
@@ -891,6 +900,19 @@
   .status {
     margin: -4px 0 8px;
     font-size: 15px;
+  }
+
+  /* Whether it is open on the left, how long it takes to get there on the right: the
+     two halves of "can I go now?" */
+  .now {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+  }
+
+  .now > :global(.journey) {
+    padding: 3px 0;
   }
 
   .status button {
