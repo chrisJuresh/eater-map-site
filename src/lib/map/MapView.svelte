@@ -548,6 +548,10 @@
     map.flyTo({ center: [Number(place.lon), Number(place.lat)], zoom: 16 });
   }
 
+  export function isOnMap(restaurant) {
+    return Boolean(map?.getBounds().contains([restaurant.lon, restaurant.lat]));
+  }
+
   /** Every one of these in view, clear of what floats over the map. */
   export function flyToAll(restaurants) {
     const points = restaurants.filter(hasCoordinates);

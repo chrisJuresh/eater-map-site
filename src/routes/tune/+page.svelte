@@ -9,7 +9,7 @@
   import { AppState } from '$lib/state.svelte.js';
   import MapView from '$lib/map/MapView.svelte';
   import ZoomControls from '$lib/ui/ZoomControls.svelte';
-  import { RAIL_OPACITY, setRailOpacityScale } from '$lib/map/style.js';
+  import { RAIL_BASE_OPACITY_STOPS, RAIL_OPACITY_STOPS, setRailOpacityScale } from '$lib/map/style.js';
 
   const DEV = import.meta.env.DEV;
 
@@ -66,9 +66,7 @@
     app.setRestaurants(showMarkers ? loaded : [], loadedStats);
   });
 
-  // What the slider actually produces, mirroring the expressions in style.js:
-  // the lines are a flat RAIL_OPACITY (drawn side by side rather than stacked, so
-  // no line shows through another), the base fades between its stops times that.
+  // What the slider actually produces at this zoom, from the stops in style.js.
   function lerp(z, stops) {
     const first = stops[0];
     const last = stops[stops.length - 1];
@@ -82,8 +80,8 @@
     return last[1];
   }
 
-  const lineEffective = $derived(Math.min(1, RAIL_OPACITY * scale));
-  const baseEffective = $derived(Math.min(1, lerp(zoom, [[10, 0.32], [16, 0.5]]) * RAIL_OPACITY * scale));
+  const lineEffective = $derived(Math.min(1, lerp(zoom, RAIL_OPACITY_STOPS) * scale));
+  const baseEffective = $derived(Math.min(1, lerp(zoom, RAIL_BASE_OPACITY_STOPS) * scale));
 </script>
 
 <svelte:head>
@@ -113,8 +111,8 @@
           <div><dt>base</dt><dd>{baseEffective.toFixed(3)}</dd></div>
         </dl>
         <p class="hint">
-          Effective at this zoom. 100% is what <code>style.js</code> ships (lines at
-          {RAIL_OPACITY}); the slider can take them up to fully opaque.
+          Effective at this zoom. 100% is what <code>style.js</code> ships; the slider can
+          take the lines up to fully opaque.
         </p>
 
         <div class="row">

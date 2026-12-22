@@ -141,9 +141,12 @@ src/
 - **Rail overlay**: grey base of every track; National Rail (operator brand
   colours, taken slightly toward grey and white) below TfL lines (their own
   colours), each group over a white casing so crossings are cased off; stations
-  fade in from z10, as white squares because a circle here is somewhere to eat; basemap place labels render ABOVE the lines. Every rail line
-  layer (lines, casings, base) is at `RAIL_OPACITY` (0.7) of its own opacity, so
-  the map shows through the network — but no line shows through another, because
+  fade in from z10, as white squares because a circle here is somewhere to eat; basemap place labels render ABOVE the lines. Lines are
+  nearly solid zoomed out, where one is a pixel or two and needs all its colour, and let
+  the map show through close up, down to `RAIL_OPACITY` (0.7) from z15
+  (`RAIL_OPACITY_STOPS`). National Rail is thinner than TfL at every zoom, or the
+  suburban lines are most of the ink on a zoomed-out London. No line
+  shows through another, because
   lines sharing a physical track are drawn side by side instead of on top of each
   other. `data-pipeline/scripts/rail-stack.mjs` splits
   the geometry at build time: a stretch carried by N lines becomes N features,
@@ -151,7 +154,7 @@ src/
   counted in band widths out from the track centre, so two lines take half the
   width each and four a quarter, and the N bands together fill exactly the stroke
   one line alone would have had. `style.js` turns those into a width and offset
-  off the zoom width curve, with a `MIN_BAND` floor of 1.25px: zoomed out the
+  off the zoom width curve, with a `MIN_BAND` floor of 1.25px (less below z10): zoomed out the
   whole stroke is only a pixel or two, and a quarter of that is a smear no colour
   can be read from, so under the floor the stack widens rather than each band
   thinning. A line running alone is never floored and keeps its tuned width.
@@ -161,13 +164,24 @@ src/
   counter-clockwise if it closed into a ring. Without that last step a corridor's
   up and down tracks, which OSM digitises in their own directions of travel, put
   each colour on opposite sides; zoomed out they land in the same pixel and the
-  colour drawn second covers the first outright. The grey base keeps its zoom fade
-  (10→0.32, 16→0.5, times `RAIL_OPACITY`); it is the underlay of every track, not a line. `/tune` still
+  colour drawn second covers the first outright. The grey base is faint (`RAIL_BASE_OPACITY_STOPS`): it is the underlay of every track, not a line. `/tune` still
   puts a slider over rail opacity for eyeballing (`pnpm dev`, open `/tune`); at
-  100% it shows what ships (0.7), and it can go up to fully opaque. It is DEV ONLY — `prerender =
+  100% it shows what ships, and it can go up to fully opaque. It is DEV ONLY — `prerender =
   false` keeps it out of the built site and the page is behind
   `import.meta.env.DEV`, so the deployment has no /tune to serve; nothing found
   there is live until the number is written into `style.js`.
+- **Land and water** (`withNature` in `style.js`): what you find your bearings by, so it
+  has to hold at every zoom and in both themes. These layers replace Protomaps' own greens,
+  rivers and railway, which were faint, faded out between z7 and z11, and left out
+  gardens (Kew), recreation grounds, canals and shorelines. Greens come in three strengths:
+  parks and woods, then grass, then whole national parks, palest so they do not swallow the
+  towns inside them. Parks are deeper from far off. Water has a darker shoreline, which keeps the Thames in one
+  piece when it is a pixel wide. Built-up land has a tint until z12.5, when streets take
+  over. Parks and rivers are named in words only, since an icon would read as one more place
+  to eat; `PARK_NAME_ZOOM` decides which names win the room. London's buried rivers (the
+  Fleet, the Tyburn) are left out by name, as the tiles do not mark them. The coloured rail
+  data ends at the M25 (`RAIL_BOX`), so beyond it the basemap's own tracks are drawn, from z11. A test holds
+  water, shoreline and parks a set distance apart in colour.
 - **Basemaps**: offline = bundled pmtiles (GB coarse ≤z9 + detail ≥z9, background
   layer removed so undownloaded voids show the CSS "offline" watermark),
   bounded to GB with a viewport-fit min zoom; online = Protomaps API (key is
