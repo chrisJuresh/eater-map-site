@@ -56,7 +56,8 @@ src/
     ui/
       TopBar.svelte       Search + offline/install chip
       SearchResults.svelte  Dropdown + "Go to place" geocode row
-      ZoomControls.svelte   +/− capsule and locate (arrow, blue while tracking)
+      ZoomControls.svelte   +/− capsule, locate (arrow, blue while tracking), the
+                            stations switch and the light/dark switch
       PriceFilter.svelte    Segmented All/$/$$/$$$/$$$$
       OpenFilter.svelte     "Open now" pill and menu: now / later / any time, and
                             whether closed places are faded or hidden
@@ -290,9 +291,12 @@ src/
   system palette (`--label*`, `--separator*`, `--fill-*`, `--blue` #007AFF);
   actions are blue, never filled ink. Type is SF Pro via `-apple-system` at iOS
   sizes (17 body / 15 subhead / 13 footnote) with negative tracking.
-- **Light and dark**: the theme follows the device; there is no switch in the app.
-  The inline script in `app.html` decides once, before the first paint, and writes
-  `data-theme` on `<html>`. CSS tokens, the map style (`darkFlavor`) and the marker
+- **Light and dark**: the theme follows the device until the switch under the map
+  controls is used. That choice is kept in `localStorage` (`theme`), and switching back
+  to the device's own theme clears it, so the app follows the device again. The inline
+  script in `app.html` decides, before the first paint, and writes `data-theme` on
+  `<html>`; the switch goes through the same script (`toggleTheme`).
+  CSS tokens, the map style (`darkFlavor`) and the marker
   inks all follow that attribute, so chrome and map can never disagree. A component
   never states a colour of its own: add a token with a value in both blocks of
   `app.css`. The page used to be light-only, and Android browsers with a dark mode
