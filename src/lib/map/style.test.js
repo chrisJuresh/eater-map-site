@@ -17,8 +17,39 @@ describe('dark map', () => {
     }
   });
 
+  it('switches without rebuilding tiles: nothing read from the features may differ', () => {
+    for (const build of [buildLocalStyle, buildOnlineStyle]) {
+      const dark = build(true).layers;
+      build(false).layers.forEach((day, i) => {
+        const { paint, ...rest } = day;
+        const { paint: darkPaint, ...darkRest } = dark[i];
+        expect(darkRest).toEqual(rest);
+        for (const key of new Set([...Object.keys(paint ?? {}), ...Object.keys(darkPaint ?? {})])) {
+          const [a, b] = [paint[key], darkPaint[key]].map((v) => JSON.stringify(v) ?? '');
+          if (a !== b) expect(a + b, `${day.id} ${key}`).not.toMatch(/"(get|has|geometry-type)"/);
+        }
+      });
+    }
+  });
+
+  it('shows exactly one copy of each layer that is there once per theme', () => {
+    for (const build of [buildLocalStyle, buildOnlineStyle]) {
+      for (const dark of [false, true]) {
+        const style = build(dark);
+        const copies = style.layers.filter((l) => l.id.endsWith('-dark'));
+        expect(copies.length).toBeGreaterThanOrEqual(4);
+        for (const night of copies) {
+          const day = layer(style, night.id.replace(/-dark$/, ''));
+          const opacity = `${day.type}-opacity`;
+          expect((dark ? day : night).paint[opacity], night.id).toBe(0);
+          expect((dark ? night : day).paint[opacity], night.id).not.toBe(0);
+        }
+      }
+    }
+  });
+
   it('draws every rail colour in the data so that it can be seen', () => {
-    for (const [id, tfl] of [['rail-tfl', true], ['rail-nr', false]]) {
+    for (const [id, tfl] of [['rail-tfl-dark', true], ['rail-nr-dark', false]]) {
       const match = layer(buildLocalStyle(true), id).paint['line-color'];
       const drawn = new Map();
       for (let i = 2; i < match.length - 1; i += 2) drawn.set(match[i], match[i + 1]);
