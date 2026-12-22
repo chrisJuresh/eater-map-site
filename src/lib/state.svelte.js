@@ -1,10 +1,10 @@
 // Central app state (Svelte 5 runes class). One instance, created by the page,
 // passed to components as a prop; components read/mutate it directly.
 
-import { SEARCH_LIMIT, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, STATION_DOCK_MIN_BAND } from './constants.js';
+import { SEARCH_LIMIT, STATION_DOCK_GAP, STATION_DOCK_HEIGHT, STATION_DOCK_MIN_BAND, WITHIN_START } from './constants.js';
 import { closedRank, filterRestaurants, rankSearchResults } from './data.js';
-import { journeyMinutes } from './journey.js';
-import { openingStatus, serviceHour } from './opening.js';
+import { journeysTo } from './journey.js';
+import { openingStatus, serviceTime } from './opening.js';
 import { isDark } from './theme.js';
 
 export class AppState {
@@ -13,8 +13,12 @@ export class AppState {
   restaurants = $state.raw([]);
   byId = new Map();
   stats = $state(null);
-  /** The rail graph journeys are worked out on; null until it lands. */
-  network = $state.raw(null);
+  /** What journeyFinder.js last found: restaurant → { minutes, made }. */
+  found = $state.raw(null);
+  /** It never will: the guesses are all there is. */
+  onlyGuesses = $state(false);
+  /** Which rail lines are in trouble right now (service.js); null if none, or unknown. */
+  service = $state.raw(null);
   loading = $state(true);
   /** The descriptions and links are in. They follow the dots, onto the same objects. */
   detailed = $state(false);
@@ -40,6 +44,9 @@ export class AppState {
   /** Closed restaurants are faded, not removed, since the data can be wrong. */
   hideClosed = $state(false);
   now = $state(Date.now()); // ticks every half minute
+  /** Bring out the places within this many minutes of you, and quieten the rest. */
+  withinOn = $state(false);
+  withinMinutes = $state(WITHIN_START);
 
   // Connectivity / environment
   dark = $state(isDark());
@@ -102,23 +109,44 @@ export class AppState {
     const [lat, lon] = this.originKey.split(',').map(Number);
     return { lat, lon };
   });
-  // Trains keep to the hour and the kind of day, so journeys are worked out again
-  // when one of those changes, not at every tick of the clock.
+  // How often things run changes with the hour and the kind of day, so journeys are
+  // worked out again each half hour, not at every tick of the clock.
   #serviceKey = $derived.by(() => {
-    const { hour, dayType } = serviceHour(this.now);
-    return `${hour},${dayType}`;
+    const { minute, dayType } = serviceTime(this.now);
+    return `${Math.floor(minute / 30) * 30 + 15},${dayType}`;
   });
-  /** Restaurant → minutes to get there from where you are, by foot, rail and bus. */
-  #journeys = $derived.by(() => {
+  /** What to ask journeyFinder.js. */
+  journeyQuestion = $derived.by(() => {
+    if (!this.origin || !this.restaurants.length) return null;
+    const [minute, dayType] = this.#serviceKey.split(',').map(Number);
+    return { from: this.origin, minute, dayType, service: this.service, restaurants: this.restaurants };
+  });
+  #isFound = $derived(Boolean(this.found?.has(this.restaurants[0])));
+  /** Restaurant → { minutes, made }: how long it takes from where you are, setting off
+   *  now, and what by (journey.js). Null when nobody knows where that is. The last ones
+   *  found stand until the next are in; before the first, a guess from the distance. */
+  journeys = $derived.by(() => {
     if (!this.origin) return null;
-    const [hour, dayType] = this.#serviceKey.split(',').map(Number);
-    return journeyMinutes(this.network, this.origin, this.restaurants, { hour, dayType });
+    if (this.#isFound) return this.found;
+    const guesses = journeysTo(null, this.origin, this.restaurants);
+    return new Map(this.restaurants.map((r, i) => [r, guesses[i]]));
   });
+  /** …and fit to be read out. A guess that is about to be put right would only be seen to
+   *  change its mind. */
+  journeysKnown = $derived(Boolean(this.journeys) && (this.#isFound || this.onlyGuesses));
+  /** The travel time in force, if you have asked for one and it can be told. */
+  within = $derived(this.withinOn && this.journeysKnown ? this.withinMinutes : null);
+  /** Further than that. Never true without a travel time to go by. */
+  isFar(restaurant) {
+    return this.within !== null && !(this.journeys.get(restaurant)?.minutes <= this.within);
+  }
+  /** Places you could go to in that time. */
+  withinCount = $derived(this.within === null ? 0 : this.#found.filter((r) => !this.statuses.get(r)?.faded && !this.isFar(r)).length);
   /** Restaurant → its opening status for the time and place in question. */
   statuses = $derived.by(() => {
     const at = this.when === 'later' ? this.plannedAt : null;
     const statuses = new Map(
-      this.restaurants.map((r, i) => [r, openingStatus(r, { now: this.now, at, journey: this.#journeys?.[i] })])
+      this.restaurants.map((r) => [r, openingStatus(r, { now: this.now, at, journey: this.journeys?.get(r)?.minutes })])
     );
     if (this.when !== 'any') return statuses;
     for (const [r, status] of statuses) if (status.faded && status.state !== 'gone' && status.state !== 'paused') statuses.set(r, { ...status, faded: false });

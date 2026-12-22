@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clockText, holidayCaveat, laterTime, londonClock, londonInput, londonTime, openingStatus, serviceHour, statusText, weekHours, whenText
+  clockText, durationText, holidayCaveat, laterTime, londonClock, londonInput, londonTime, openingStatus, serviceTime, statusText, weekHours, whenText
 } from './opening.js';
 
 // Monday first: shut Monday; lunch and dinner Tue–Thu; late Fri and Sat; Sunday lunch.
@@ -66,12 +66,16 @@ describe('open or closed at this hour', () => {
   });
 });
 
+it('says how long something takes', () => {
+  expect([0, 34, 60, 80].map(durationText)).toEqual(['1 min', '34 min', '1 hr', '1 hr 20']);
+});
+
 describe('by the time you get there', () => {
   it('knows which timetable the trains are running to', () => {
-    expect(serviceHour(londonTime('2026-12-21T09:59'))).toEqual({ hour: 9, dayType: 0 }); // Monday
-    expect(serviceHour(londonTime('2026-12-25T23:00'))).toEqual({ hour: 23, dayType: 0 });
-    expect(serviceHour(londonTime('2026-12-26T00:10'))).toEqual({ hour: 0, dayType: 1 });
-    expect(serviceHour(londonTime('2026-12-27T13:00'))).toEqual({ hour: 13, dayType: 2 });
+    expect(serviceTime(londonTime('2026-12-21T09:59'))).toEqual({ minute: 599, dayType: 0 }); // Monday
+    expect(serviceTime(londonTime('2026-12-25T23:00'))).toEqual({ minute: 1380, dayType: 0 });
+    expect(serviceTime(londonTime('2026-12-26T00:10'))).toEqual({ minute: 10, dayType: 1 });
+    expect(serviceTime(londonTime('2026-12-27T13:00'))).toEqual({ minute: 780, dayType: 2 });
   });
 
   it('is closed if it shuts on your way', () => {

@@ -57,11 +57,10 @@ const weekday = (day) => (((day + 3) % 7) + 7) % 7; // 1 January 1970 was a Thur
 
 const sessionsOn = (restaurant, day) => restaurant.special?.[isoDate(day)] ?? restaurant.hours[weekday(day)] ?? [];
 
-/** The hour and kind of day a train timetable cares about: 0 a weekday, 1 Saturday,
- *  2 Sunday. */
-export function serviceHour(ms) {
+/** The time and kind of day a timetable cares about: 0 a weekday, 1 Saturday, 2 Sunday. */
+export function serviceTime(ms) {
   const { day, minute } = londonClock(ms);
-  return { hour: Math.floor(minute / 60), dayType: Math.max(0, weekday(day) - 4) };
+  return { minute, dayType: Math.max(0, weekday(day) - 4) };
 }
 
 /** The session under way at `minute` of `day`, running from the night before if
@@ -147,6 +146,13 @@ export function laterTime(now) {
 export function clockText(minutes) {
   const m = ((minutes % DAY) + DAY) % DAY;
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+/** How long something takes: "34 min", "1 hr", "1 hr 20". */
+export function durationText(minutes) {
+  if (minutes < 60) return `${Math.max(1, minutes)} min`;
+  const [hours, rest] = [Math.floor(minutes / 60), minutes % 60];
+  return rest ? `${hours} hr ${rest}` : `${hours} hr`;
 }
 
 const dateText = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });

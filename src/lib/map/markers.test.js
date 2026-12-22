@@ -33,7 +33,7 @@ function setup(restaurants, { zoom = 16, statuses } = {}) {
   const renderer = new MarkerRenderer({
     map,
     host: {},
-    read: () => ({ restaurants: view.restaurants, selected: view.selected, userLocation: null, statuses, eater38: view.eater38 })
+    read: () => ({ restaurants: view.restaurants, selected: view.selected, userLocation: null, statuses, eater38: view.eater38, within: view.within, journeys: view.journeys })
   });
   /** Run the animation: `frames` of 1/60s, or until it comes to rest. */
   const run = (frames = 400) => {
@@ -117,6 +117,58 @@ describe('tapping', () => {
     view.zoom = 18;
     run();
     expect(renderer.isFanOpen()).toBe(true);
+  });
+});
+
+describe('within a travel time', () => {
+  const setupWithin = () => {
+    const [near, far, unknown] = [at('near'), at('far', 60), at('unknown', 120)];
+    const all = setup([near, far, unknown]);
+    all.view.journeys = new Map([[near, { minutes: 12 }], [far, { minutes: 50 }]]);
+    all.run();
+    const sizes = () => [near, far, unknown].map((r) => all.renderer.restRadiusOf(r));
+    return { ...all, near, far, unknown, sizes };
+  };
+
+  it('shrinks the places further off to specks on the lowest layer, and brings them back', () => {
+    const { view, renderer, run, sizes, far, near } = setupWithin();
+    const full = sizes();
+    view.within = 30;
+    run();
+    const [a, b, c] = sizes();
+    expect(a).toBe(full[0]);
+    expect(b).toBeLessThan(full[1] * 0.7);
+    expect(c).toBe(b); // nobody knows how far: not somewhere to send you
+    expect(renderer.layerOf({ restaurant: far })).toBe('far');
+    expect(renderer.layerOf({ restaurant: near })).not.toBe('far');
+    view.within = null;
+    run();
+    expect(sizes()).toEqual(full);
+  });
+
+  it('sweeps out from where you are, never jumping', () => {
+    const { view, renderer, run, sizes } = setupWithin();
+    view.within = 30;
+    run();
+    view.within = 60;
+    let last = sizes()[1];
+    let frames = 0;
+    while (run(1)) {
+      const size = sizes()[1];
+      expect(size).toBeGreaterThanOrEqual(last);
+      expect(size - last).toBeLessThan(2.5);
+      last = size;
+      if (++frames > 400) throw new Error('never came to rest');
+    }
+    expect(frames).toBeGreaterThan(5);
+    expect(renderer.edge).toBe(60);
+  });
+
+  it('leaves the restaurant you have opened alone', () => {
+    const { view, renderer, select, far, placed } = setupWithin();
+    view.within = 30;
+    select(far);
+    expect(renderer.layerOf(placed().far)).toBe('raised');
   });
 });
 

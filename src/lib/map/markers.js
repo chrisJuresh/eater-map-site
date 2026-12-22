@@ -10,6 +10,9 @@
 //   says why where it is worth knowing from the map: grey "?" for unknown, grey clock
 //   for closing before you could eat, amber "!" for temporarily closed. Shut for good is
 //   a cross, not a dot
+// - asked for the places within a travel time, the ones further off shrink to specks on
+//   the lowest layer. The edge between them is one number that eases to the time chosen,
+//   so it sweeps across the map from where you are
 // - the priced ("38 Best London") markers ON TOP of every regular one, even when closed:
 //   ink with a gold edge and price, solid when open, but no bigger. While they are the only ones shown (`grown`)
 //   the map fades back, and they are bigger, and named where there is room (geometry in
@@ -26,6 +29,8 @@ import {
   CHECK_SCALE,
   CLOSED_LAYER_OPACITY,
   CLOSED_SCALE,
+  FAR_MIN_RADIUS,
+  FAR_SCALE,
   FAN_CHECK_SCALE,
   FAN_CLOSED_SCALE,
   FAN_EDGE_PAD,
@@ -48,6 +53,9 @@ import {
   MARKER_PADDING,
   SELECTED_MARKER_RADIUS,
   SELECTED_RING,
+  WITHIN_MAX,
+  WITHIN_SWEEP_BAND,
+  WITHIN_SWEEP_RATE,
   clamp,
   halfGrey,
   hasCoordinates,
@@ -283,6 +291,9 @@ export function clusterRaised(markers, reach = RAISED_REACH) {
   return clusters;
 }
 
+/** Minutes: past the slider's end, where the edge waits while no time is asked for. */
+const EVERYWHERE = WITHIN_MAX + 15;
+
 const RESTING = { x: 0, y: 0, open: 0, active: 0 };
 
 export class MarkerRenderer {
@@ -290,7 +301,7 @@ export class MarkerRenderer {
    * @param {object} opts
    * @param {import('maplibre-gl').Map} opts.map
    * @param {HTMLElement} opts.host - element whose size defines the viewport
-   * @param {() => {restaurants: any[], selected: any, userLocation: any, root?: any, dark?: boolean, eater38?: boolean, statuses?: Map<any, any>}} opts.read
+   * @param {() => {restaurants: any[], selected: any, userLocation: any, root?: any, dark?: boolean, eater38?: boolean, statuses?: Map<any, any>, within?: number | null, journeys?: Map<any, {minutes: number}> | null}} opts.read
    *   `statuses` maps a restaurant to its opening status; one that is missing is open.
    *   `root` is a tapped point on the rail network, pinned while its stations show
    * @param {(count: number) => void} [opts.onVisibleCount]
@@ -313,6 +324,8 @@ export class MarkerRenderer {
     /** id → { side, alpha } of every name that is showing, coming or going. */
     this.names = new Map();
     this.nameSizes = new Map();
+    /** Minutes away the edge of the travel time is now; at EVERYWHERE there is none. */
+    this.edge = EVERYWHERE;
     this.lastTick = 0;
     this.painter = null;
     /** What `paint` puts on the map, worked out by `prepare`, and what from. */
@@ -466,6 +479,10 @@ export class MarkerRenderer {
     if (Math.abs(grown - this.grown) < 0.01) this.grown = grown;
     else moving = true;
     if (this.stepNames(fade)) moving = true;
+    const edge = this.view.within ?? EVERYWHERE;
+    this.edge += (edge - this.edge) * (instant ? 1 : 1 - Math.exp(-WITHIN_SWEEP_RATE * seconds));
+    if (Math.abs(edge - this.edge) < 0.2) this.edge = edge;
+    else moving = true;
     for (const [id, dot] of this.motion) {
       const target = targets.get(id) ?? RESTING;
       if (instant) {
@@ -522,7 +539,8 @@ export class MarkerRenderer {
   }
 
   /** id → side for the names there is room for: the selected restaurant's first, then
-   *  those of the places that are open. A dot in a fan has none: they are too close. */
+   *  those of the places that are open. A dot in a fan has none: they are too close. Nor
+   *  does one too far off, which is only a speck. */
   nameSides() {
     const { restaurants, selected, eater38 } = this.view;
     if (!eater38) return new Map();
@@ -534,7 +552,7 @@ export class MarkerRenderer {
         id: restaurant.id,
         ...this.homePx(restaurant),
         radius: this.nameReach(restaurant),
-        ...(inEater38(restaurant) && !fanned.has(restaurant.id) ? this.nameSize(restaurant) : {})
+        ...(inEater38(restaurant) && !fanned.has(restaurant.id) && (restaurant === selected || !this.isFar(restaurant)) ? this.nameSize(restaurant) : {})
       }));
     return placeNames(dots, new Map([...this.names].map(([id, { side }]) => [id, side])));
   }
@@ -615,11 +633,33 @@ export class MarkerRenderer {
     return lookOf(this.statusOf(restaurant), restaurant, this.view.anyTime);
   }
 
-  /** Which layer a marker belongs on, bottom to top: 'gone', 'closed', 'check',
-   *  'regular', 'listed' for any of the Eater 38, or 'raised' for one in a fan or
+  /** Further off than the travel time asked for, if one is. */
+  isFar(restaurant) {
+    const { within, journeys } = this.view;
+    return within != null && !(journeys?.get(restaurant)?.minutes <= within);
+  }
+
+  /** 1 for a place within the travel time asked for, 0 for one further off, and in
+   *  between only while the edge is passing over it. */
+  nearnessOf(restaurant) {
+    if (this.edge === EVERYWHERE) return 1;
+    const minutes = this.view.journeys?.get(restaurant)?.minutes ?? Infinity;
+    const band = Math.min(WITHIN_SWEEP_BAND, Math.abs((this.view.within ?? EVERYWHERE) - this.edge));
+    return band ? clamp((this.edge - minutes) / band + 0.5, 0, 1) : Number(minutes <= this.edge);
+  }
+
+  /** Radius of a marker at rest, for what it says and how far off it is. */
+  restRadiusOf(restaurant) {
+    const radius = restRadius(this.lookOf(restaurant), this.radiusOf(restaurant));
+    return lerp(Math.min(radius, Math.max(FAR_MIN_RADIUS, radius * FAR_SCALE)), radius, this.nearnessOf(restaurant));
+  }
+
+  /** Which layer a marker belongs on, bottom to top: 'far', 'gone', 'closed',
+   *  'check', 'regular', 'listed' for any of the Eater 38, or 'raised' for one in a fan or
    *  selected. */
   layerOf({ restaurant, motion }) {
     if (motion && (motion.open > 0 || motion.active > 0)) return 'raised';
+    if (this.nearnessOf(restaurant) < 0.5) return 'far';
     if (inEater38(restaurant)) return 'listed';
     const look = this.lookOf(restaurant);
     return { open: 'regular', paused: 'closed', late: 'check' }[look] ?? look;
@@ -686,12 +726,12 @@ export class MarkerRenderer {
 
     // The map also paints when no dot has changed, as its own tiles and labels fade
     // in: most frames, on a slow connection. What was drawn for the last one still holds.
-    const { restaurants, statuses, selected, dark, eater38 } = this.view;
+    const { restaurants, statuses, selected, dark, eater38, within, journeys } = this.view;
     const { lng, lat } = map.getCenter();
     const camera = [map.getZoom(), lng, lat, map.getBearing(), map.getPitch()];
     const { drawingBufferWidth, drawingBufferHeight } = painter.gl;
     const screen = [painter, width, height, drawingBufferWidth, drawingBufferHeight, window.devicePixelRatio];
-    const inputs = [...camera, ...screen, restaurants, statuses, selected, dark, eater38, eater38 && map.isMoving()];
+    const inputs = [...camera, ...screen, restaurants, statuses, selected, dark, eater38, within, journeys, eater38 && map.isMoving()];
     const same = inputs.every((input, i) => input === this.sceneInputs[i]);
     if (this.scene && same && !this.lastTick) return;
     this.sceneInputs = inputs;
@@ -712,16 +752,16 @@ export class MarkerRenderer {
     // same way: a consistent scale pattern instead of arbitrary stacking.
     markers.sort((a, b) => a.y - b.y);
 
-    const layers = { gone: [], closed: [], check: [], regular: [], listed: [], raised: [] };
+    const layers = { far: [], gone: [], closed: [], check: [], regular: [], listed: [], raised: [] };
     for (const marker of markers) layers[this.layerOf(marker)].push(marker);
     layers.listed.sort((a, b) => this.listedOpacity(a.restaurant) - this.listedOpacity(b.restaurant));
 
     // Each group off screen, to go on the map at one flat opacity, so overlapping
     // dots do not darken each other.
     painter.begin(width, height);
-    const groups = [[...layers.gone, ...layers.closed], layers.check, layers.regular, layers.listed].map((group) =>
+    const groups = [[...layers.far, ...layers.gone, ...layers.closed], layers.check, layers.regular, layers.listed].map((group) =>
       group.map((marker) => {
-        const sprite = this.spriteOf(marker, restRadius(this.lookOf(marker.restaurant), this.radiusOf(marker.restaurant)));
+        const sprite = this.spriteOf(marker, this.restRadiusOf(marker.restaurant));
         return { sprite, x: marker.x, y: marker.y, alpha: 1 };
       })
     );
@@ -791,7 +831,7 @@ export class MarkerRenderer {
   clusterKey({ markers, box }) {
     return markers
       .map(({ restaurant, x, y, home, motion }) => {
-        const numbers = [x - box.left, y - box.top, home.x - box.left, home.y - box.top, motion.open, motion.active, this.radiusOf(restaurant)];
+        const numbers = [x - box.left, y - box.top, home.x - box.left, home.y - box.top, motion.open, motion.active, this.restRadiusOf(restaurant)];
         return [restaurant.id, this.lookOf(restaurant), ...numbers.map((n) => n.toFixed(2))].join();
       })
       .join(';');
@@ -806,7 +846,7 @@ export class MarkerRenderer {
       const look = this.lookOf(marker.restaurant);
       const { fan: scale, opacity: rest } = LOOKS[look];
       // A closed one is smaller when selected too, but only half as much.
-      const size = lerp(lerp(restRadius(look, this.radiusOf(marker.restaurant)), FAN_MARKER_RADIUS * scale, open), SELECTED_MARKER_RADIUS * lerp(1, scale, 0.5), active);
+      const size = lerp(lerp(this.restRadiusOf(marker.restaurant), FAN_MARKER_RADIUS * scale, open), SELECTED_MARKER_RADIUS * lerp(1, scale, 0.5), active);
       if (active) {
         this.drawPointer(ctx, marker, size);
         this.drawHalo(ctx, marker, size);
@@ -1061,6 +1101,7 @@ export class MarkerRenderer {
       if (Math.abs(distanceDifference) > 4) return distanceDifference;
       return (
         // The same order as they are drawn in.
+        Math.round(this.nearnessOf(b.restaurant)) - Math.round(this.nearnessOf(a.restaurant)) ||
         markerPriority(b.restaurant) - markerPriority(a.restaurant) ||
         closedRank(this.statusOf(a.restaurant)) - closedRank(this.statusOf(b.restaurant)) ||
         distanceDifference ||
