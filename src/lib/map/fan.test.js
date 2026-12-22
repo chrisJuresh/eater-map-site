@@ -1,6 +1,6 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FAN_CLEARANCE, FAN_GAP, FAN_MAX, FAN_MIN_ZOOM, FAN_OPEN_PX, FAN_RIM_GAP, markerRadius } from '../constants.js';
+import { FAN_CLEARANCE, FAN_GAP, FAN_MAX, FAN_OPEN_SLACK, MAX_ZOOM, markerRadius } from '../constants.js';
 import { layoutFan, stackOffset } from './fan.js';
 
 // Restaurants placed by px offset from Charing Cross, as they stand at zoom 16.
@@ -27,16 +27,34 @@ const ids = (fan) => fan.members.map((m) => m.restaurant.id).sort();
 
 describe('layoutFan', () => {
   it('leaves a dot with room around it alone', () => {
-    const data = [at('a', 0, 0), at('b', FAN_OPEN_PX + 4, 0)];
+    const data = [at('a', 0, 0), at('b', 2 * markerRadius(16) + FAN_OPEN_SLACK + 4, 0)];
     expect(layoutFan(data[0], data, 16)).toBeNull();
     expect(layoutFan(data[0], [data[0]], 16)).toBeNull();
   });
 
-  it('does not open below the zoom gate, but an open one survives a little past it', () => {
-    const data = [at('a', 0, 0), at('b', 1, 0)];
-    expect(layoutFan(data[0], data, FAN_MIN_ZOOM - 0.2)).toBeNull();
-    expect(layoutFan(data[0], data, FAN_MIN_ZOOM - 0.2, { wasOpen: true })).not.toBeNull();
-    expect(layoutFan(data[0], data, FAN_MIN_ZOOM - 1, { wasOpen: true })).toBeNull();
+  it('opens a small pile at any zoom, however far out', () => {
+    const data = [at('a', 0, 0), at('b', 3, 0), at('c', 0, 4), at('d', 6, 6)];
+    for (let zoom = 5; zoom <= 16; zoom++) expect(layoutFan(data[0], data, zoom).members).toHaveLength(4);
+  });
+
+  it('stays shut on a pile with too many for one fan, until zooming in thins it out', () => {
+    // Pairs, 25px from the next: all one crowd at 16, and 100px apart at 18.
+    const data = Array.from({ length: 40 }, (_, i) => at(`r${i}`, (i % 5) * 25, Math.floor((i % 20) / 5) * 25 + (i < 20 ? 0 : 3)));
+    expect(layoutFan(data[7], data, 16)).toBeNull();
+    expect(ids(layoutFan(data[7], data, 18))).toEqual(['r27', 'r7']);
+  });
+
+  it('is not put off by a crowd that is nowhere near', () => {
+    const crowd = Array.from({ length: 49 }, (_, i) => at(`r${i}`, 150 + (i % 7) * 9, Math.floor(i / 7) * 9));
+    const data = [at('a', 0, 0), at('b', 5, 0), ...crowd];
+    expect(ids(layoutFan(data[0], data, 16))).toEqual(['a', 'b']);
+  });
+
+  it('holds an open fan a little past the limit, so a pinch cannot flap it', () => {
+    const data = Array.from({ length: FAN_MAX + 2 }, (_, i) => at(`r${i}`, i % 4, Math.floor(i / 4)));
+    const open = layoutFan(data[0], data.slice(0, FAN_MAX), 16);
+    expect(layoutFan(data[0], data, 16)).toBeNull();
+    expect(layoutFan(data[0], data, 16, { from: open }).members).toHaveLength(FAN_MAX + 2);
   });
 
   it('keeps the tapped dot where it is and gives every pair its gap', () => {
@@ -59,31 +77,19 @@ describe('layoutFan', () => {
     const data = [at('a', 0, 0), at('b', 10, 0), at('c', 55, 0), at('far', 200, 0)];
     const fan = layoutFan(data[0], data, 16);
     expect(ids(fan)).toEqual(['a', 'b', 'c']);
-    expect(fan.moved).toEqual([]);
   });
 
-  it('caps a huge stack and moves the rest out to its edge, every one in view', () => {
-    const data = Array.from({ length: 40 }, (_, i) => at(`r${i}`, (i % 7) * 4, Math.floor(i / 7) * 4));
-    const fan = layoutFan(data[0], data, 16);
-    expect(fan.members).toHaveLength(FAN_MAX);
-    expect(new Set([...fan.members, ...fan.moved].map((m) => m.restaurant.id)).size).toBe(40);
-    for (const dot of fan.moved) {
-      expect(Math.min(...fan.members.map((m) => Math.hypot(m.x - dot.x, m.y - dot.y)))).toBeGreaterThan(FAN_CLEARANCE - 0.1);
-    }
-    expect(tightest(fan.moved)).toBeGreaterThan(FAN_RIM_GAP * markerRadius(16) - 0.2);
-  });
-
-  it('always keeps a seat for the selected dot', () => {
-    const data = Array.from({ length: 40 }, (_, i) => at(`r${i}`, i, 0));
-    const fan = layoutFan(data[0], data, 16, { keepId: 'r39' });
-    expect(fan.members).toHaveLength(FAN_MAX);
-    expect(ids(fan)).toContain('r39');
+  it('keeps a seat for the selected dot after it has parted from the rest', () => {
+    const data = [at('a', 0, 0), at('b', 10, 0), at('c', 90, 0)];
+    expect(ids(layoutFan(data[0], data, 16))).toEqual(['a', 'b']);
+    expect(ids(layoutFan(data[0], data, 16, { keepId: 'c' }))).toEqual(['a', 'b', 'c']);
   });
 
   it('eases back to the real positions as you zoom in, ending with nothing to undo', () => {
     const data = [at('a', 0, 0), at('b', 12, 0)];
+    let fan = layoutFan(data[0], data, 15);
     const shift = (zoom) => {
-      const fan = layoutFan(data[0], data, zoom, { wasOpen: true });
+      fan &&= layoutFan(data[0], data, zoom, { from: fan });
       return fan ? Math.hypot(fan.members[1].x - fan.members[1].homeX, fan.members[1].y - fan.members[1].homeY) : 0;
     };
     let previous = shift(15);
@@ -110,34 +116,44 @@ describe('markerRadius', () => {
 // The real map, when the (private, git-ignored) data is on this machine.
 const DATA = 'static/data/restaurants.json';
 describe.skipIf(!existsSync(DATA))('layoutFan on the real data', () => {
-  it('never covers a dot with a fan, or moves one onto another', async () => {
+  const load = async () => {
     const { annotateRestaurants } = await import('../data.js');
-    const all = annotateRestaurants(JSON.parse(readFileSync(DATA, 'utf8')).restaurants);
+    return annotateRestaurants(JSON.parse(readFileSync(DATA, 'utf8')).restaurants);
+  };
+
+  it('never covers a dot with a fan', async () => {
+    const all = await load();
     const world = all.map((r) => {
       const sin = Math.sin((r.lat * Math.PI) / 180);
       return [(r.lon + 180) / 360, 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)];
     });
-    for (const zoom of [14, 14.4, 15.3, 16.5]) {
+    for (const zoom of [10, 12, 14, 15.3, 16.5]) {
       const scale = 512 * 2 ** zoom;
       for (let a = 0; a < all.length; a += 9) {
         const fan = layoutFan(all[a], all, zoom);
         if (!fan) continue;
+        expect(fan.members.length).toBeLessThanOrEqual(FAN_MAX);
         expect(tightest(fan.members)).toBeGreaterThan(FAN_GAP - 3);
         const from = stackOffset(all[a], zoom);
-        const placed = new Map([...fan.members, ...fan.moved].map((m) => [m.restaurant.id, m]));
-        const gap = FAN_RIM_GAP * markerRadius(zoom) - 0.2;
+        const inFan = new Set(ids(fan));
         all.forEach((r, i) => {
+          if (inFan.has(r.id)) return;
           const offset = stackOffset(r, zoom);
           const x = (world[i][0] - world[a][0]) * scale + offset.x - from.x;
           const y = (world[i][1] - world[a][1]) * scale + offset.y - from.y;
-          if (Math.hypot(x, y) > 420) return;
-          const dot = placed.get(r.id) ?? { x, y };
-          if (fan.members.includes(dot)) return;
-          const to = (m) => Math.hypot(m.x - dot.x, m.y - dot.y);
-          if (Math.min(...fan.members.map(to)) < FAN_CLEARANCE - 0.1) throw new Error(`${r.name} is under the fan of ${all[a].name} at ${zoom}`);
-          if (fan.moved.some((m) => m !== dot && to(m) < gap)) throw new Error(`${r.name} is under a dot moved by ${all[a].name} at ${zoom}`);
+          const nearest = Math.min(...fan.members.map((m) => Math.hypot(m.x - x, m.y - y)));
+          if (nearest < markerRadius(zoom) + FAN_CLEARANCE - 0.1) throw new Error(`${r.name} is under the fan of ${all[a].name} at ${zoom}`);
         });
       }
+    }
+  });
+
+  it('leaves nobody too crowded to open once you are zoomed right in', async () => {
+    const all = await load();
+    for (const r of all) {
+      if (layoutFan(r, all, MAX_ZOOM)) continue;
+      // Shut, so it must be because it stands alone, not because there are too many.
+      expect(all.filter((o) => o !== r && layoutFan(r, [r, o], MAX_ZOOM)).map((o) => o.name)).toEqual([]);
     }
   });
 });

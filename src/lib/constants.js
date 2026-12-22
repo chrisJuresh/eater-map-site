@@ -129,30 +129,36 @@ export const MARKER_RADIUS_STOPS = [
   [13, 6.4],
   [15, 10]
 ];
-export const SELECTED_MARKER_RADIUS = 15;
+export const SELECTED_MARKER_RADIUS = 14;
+/** How far the selected dot's rings reach beyond its radius: its white one, then a
+ *  dark one that no other dot has. */
+export const SELECTED_RING = 5;
 
 // ---- Fan (opening a stack of overlapping markers) -----------------------------
 // Selecting a dot that overlaps others pushes its neighbours apart until each can
 // be pressed. See map/fan.js for how, and docs/ARCHITECTURE.md for why.
-// ▼▼▼ A stacked restaurant fans out only at/above this zoom. ▼▼▼
-export const FAN_MIN_ZOOM = 14;
-// ▲▲▲
-/** An open fan survives this much further out, so pinching about the threshold
- *  does not flap it open and shut. */
-export const FAN_ZOOM_HYSTERESIS = 0.25;
-/** Another dot's centre within this many px of the selected one opens a fan. */
-export const FAN_OPEN_PX = 26;
+/** Another dot's centre within the two dots' own radii plus this many px of the
+ *  selected one opens a fan. */
+export const FAN_OPEN_SLACK = 6;
 /** Centre-to-centre spacing inside a fan. Taps go to the nearest dot, so this is
  *  also the width of each dot's touch target. */
 export const FAN_GAP = 40;
-/** A dot this close to a fanned one would be sat on, so it joins the fan. */
-export const FAN_CLEARANCE = 30;
-/** Most dots in one fan. From zoom 16 up almost no stack is bigger. */
+/** A dot whose edge is this close to a fanned one's centre would be sat on, so it
+ *  joins the fan. */
+export const FAN_CLEARANCE = 20;
+// ▼▼▼ A pile that needs more seats than this is too crowded for a fan: it stays
+// shut until you zoom in. This, and not the zoom, is what decides. ▼▼▼
 export const FAN_MAX = 14;
-/** What a full fan would cover is moved out to its edge instead. Those dots stand
- *  at least this many dot radii apart: overlapping a little, but all in view. */
-export const FAN_RIM_GAP = 1.5;
+// ▲▲▲
+/** An open fan survives this many more, so pinching about the limit does not flap
+ *  it open and shut. */
+export const FAN_MAX_SLACK = 4;
 export const FAN_MARKER_RADIUS = 11.5;
+/** In a fan, a restaurant you would find closed is smaller by how closed it is:
+ *  for now, for some weeks, for good. */
+export const FAN_CLOSED_SCALE = 0.82;
+export const FAN_PAUSED_SCALE = 0.74;
+export const FAN_GONE_SCALE = 0.62;
 /** The pale plate behind an open fan: opacity, and radius around each dot. */
 export const FAN_PLATE_OPACITY = 0.6;
 export const FAN_PLATE_RADIUS = 25;
