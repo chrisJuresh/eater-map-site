@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { RELOAD_FLAG, RESET_FLAG, disableOfflineWorker, enableOfflineWorker, setupOfflineWorker } from './client.js';
+import { RELOAD_FLAG, RESET_FLAG, disableOfflineWorker, enableOfflineWorker, requestOfflinePack, setupOfflineWorker } from './client.js';
 
 function makeSession() {
   const store = new Map();
@@ -59,6 +59,48 @@ function makeCacheStorage(keys) {
     delete: vi.fn(async (key) => remaining.delete(key))
   };
 }
+
+describe('requestOfflinePack', () => {
+  const STATUS = { type: 'get-status', download: false };
+  const DOWNLOAD = { type: 'get-status' };
+  const flush = () => new Promise((resolve) => setTimeout(resolve));
+  const setUp = ({ controller = null, active = makeWorker('activating') } = {}) => {
+    const serviceWorker = Object.assign(makeServiceWorker({ controller }), { ready: Promise.resolve({ active }) });
+    let settle;
+    const stop = requestOfflinePack({ serviceWorker, settled: new Promise((resolve) => (settle = resolve)) });
+    return { serviceWorker, active, settle, stop };
+  };
+
+  it('starts the download on a first visit, before the worker controls the page', async () => {
+    const { active, settle } = setUp();
+    settle();
+    await flush();
+    expect(active.postMessage).toHaveBeenCalledWith(DOWNLOAD);
+  });
+
+  it('only asks how things stand until the map has settled', async () => {
+    const { serviceWorker, active, settle } = setUp();
+    serviceWorker.emit('controllerchange');
+    await flush();
+    expect(active.postMessage.mock.calls).toEqual([[STATUS]]);
+    settle();
+    await flush();
+    expect(active.postMessage).toHaveBeenCalledWith(DOWNLOAD);
+  });
+
+  it('asks a worker that takes over for its own pack', async () => {
+    const { serviceWorker, settle, stop } = setUp({ controller: makeWorker('activated') });
+    settle();
+    await flush();
+    const next = makeWorker('activating');
+    serviceWorker.controller = next;
+    serviceWorker.emit('controllerchange');
+    await flush();
+    expect(next.postMessage.mock.calls).toEqual([[DOWNLOAD]]);
+    stop();
+    expect(serviceWorker.count('controllerchange')).toBe(0);
+  });
+});
 
 describe('disableOfflineWorker (dev escape hatch)', () => {
   let session;

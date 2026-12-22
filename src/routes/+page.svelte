@@ -3,6 +3,7 @@
   import { pushState, replaceState } from '$app/navigation';
   import { MOBILE_LAYOUT_MAX_WIDTH, MOBILE_SEARCH_VISIBLE_RESULTS } from '$lib/constants.js';
   import { addDetails, loadDetails, loadPlaces } from '$lib/data.js';
+  import { requestOfflinePack } from '$lib/offline/client.js';
   import { whenMapSettled } from '$lib/settled.js';
   import { geocodePlace, isArea } from '$lib/geocode.js';
   import { buildAppUrl, parseUrlState, serializeView } from '$lib/urlState.js';
@@ -113,12 +114,11 @@
     window.addEventListener('appinstalled', onAppInstalled);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('popstate', onPopState);
+    let stopAskingForPack = () => {};
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
-      const ask = (message) => navigator.serviceWorker.ready.then(() => navigator.serviceWorker.controller?.postMessage(message)).catch(() => {});
-      ask({ type: 'get-status', download: false });
       // The offline map is ~85 MB. Started now, it would be competing with this one.
-      whenMapSettled.then(() => ask({ type: 'get-status' }));
+      stopAskingForPack = requestOfflinePack({ serviceWorker: navigator.serviceWorker, settled: whenMapSettled });
     }
 
     // What is open changes with the clock. Phones freeze timers in the background, so
@@ -137,6 +137,7 @@
       clearInterval(clock);
       document.removeEventListener('visibilitychange', tick);
       stopTheme();
+      stopAskingForPack();
       window.removeEventListener('online', onConnectivityChange);
       window.removeEventListener('offline', onConnectivityChange);
       mobileLayoutQuery?.removeEventListener('change', onLayoutChange);
