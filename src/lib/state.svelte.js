@@ -16,6 +16,8 @@ export class AppState {
   /** The rail graph journeys are worked out on; null until it lands. */
   network = $state.raw(null);
   loading = $state(true);
+  /** The descriptions and links are in. They follow the dots, onto the same objects. */
+  detailed = $state(false);
   loadError = $state('');
 
   // Filters / selection
@@ -122,7 +124,10 @@ export class AppState {
     for (const [r, status] of statuses) if (status.faded && status.state !== 'gone' && status.state !== 'paused') statuses.set(r, { ...status, faded: false });
     return statuses;
   });
-  matching = $derived(filterRestaurants(this.restaurants, this.searchText, this.eater38));
+  matching = $derived.by(() => {
+    this.detailed; // more to search in
+    return filterRestaurants(this.restaurants, this.searchText, this.eater38);
+  });
   /** …less the closed ones, when those are hidden. */
   #found = $derived(this.hideClosed ? this.matching.filter((r) => !this.statuses.get(r)?.faded) : this.matching);
   /** What the map and the lists show. The selected restaurant always stays. */

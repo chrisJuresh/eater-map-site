@@ -6,7 +6,8 @@
 //   line, color, tfl   a line. OSM's own colour tags are not used: National Rail routes
 //                      carry one per service. rail-lines.mjs has the names and colours.
 //   casing:true        the edge drawn under a corridor
-//   lod, n, oi, over   how to draw either: see TUBE_SOURCE in src/lib/map/style.js
+//   n, oi, over        how to draw either: see TUBE_SOURCE in src/lib/map/style.js
+//   lod                its level of detail: see LEVELS in rail-network.mjs
 //   station:true, name a station point
 //
 // Needs internet once, and takes a few minutes: the routes alone are 80 MB, and merging

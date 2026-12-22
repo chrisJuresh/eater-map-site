@@ -14,7 +14,7 @@ import { resolveLine } from './rail-lines.mjs';
 /**
  * `track`: metres within which a line's own tracks are one line. `beside`: metres within
  * which two lines share a corridor. `simplify`: how far a drawn line may stray from it.
- * style.js picks the level by zoom (RAIL_LOD); a pixel is 95 m at z9, 24 m at z11, 6 m
+ * scripts/site-data.mjs picks the level by zoom (levelAt); a pixel is 95 m at z9, 24 m at z11, 6 m
  * at z13 and 1.5 m at z15.
  */
 export const LEVELS = [

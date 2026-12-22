@@ -23,12 +23,17 @@ import {
   META_CACHE,
   META_KEY,
   SHELL_KEY,
+  TILE_CACHE,
+  TILE_CACHE_MAX,
+  TILE_FRESH_MS,
   appPath,
   cacheNames,
   cachesToDelete,
+  dataName,
   ignoresSearch,
   isAllowedRuntimeCache,
   isCacheableResponse,
+  isImmutableAsset,
   isUnchanged,
   keepVersions,
   navigationPlan,
@@ -80,6 +85,13 @@ async function writeVersions(versions) {
 
 // ---- lookup across generations --------------------------------------------------
 
+// This version's own caches, opened once: nothing deletes them while it runs.
+const opened = new Map();
+function ownCache(name) {
+  if (!opened.has(name)) opened.set(name, caches.open(name));
+  return opened.get(name);
+}
+
 // Consult this version's caches first, then the retained previous generation. An
 // old tab claimed by a new worker still resolves its hashed chunks this way; the
 // server no longer has them.
@@ -87,10 +99,26 @@ async function matchAcross(request, { path } = {}) {
   const target = path || pathOf(typeof request === 'string' ? request : request.url);
   const options = ignoresSearch(target) ? { ignoreSearch: true } : undefined;
 
+  // Nearly always here. The full search below costs a phone a few ms for every file.
+  const own = (await (await ownCache(SHELL_CACHE)).match(request, options)) || (await (await ownCache(PACK_CACHE)).match(request, options));
+  if (own) return own;
+
   for (const key of orderCachesForLookup(await caches.keys(), version)) {
     const cache = await caches.open(key);
     const hit = await cache.match(request, options);
     if (hit) return hit;
+  }
+  return undefined;
+}
+
+// Offline with this build's data not saved yet: an earlier build's will do.
+async function earlierData(path) {
+  const wanted = dataName(path);
+  if (!wanted) return undefined;
+  for (const key of orderCachesForLookup(await caches.keys(), version)) {
+    const cache = await caches.open(key);
+    const request = (await cache.keys()).find((held) => dataName(pathOf(held.url)) === wanted);
+    if (request) return cache.match(request);
   }
   return undefined;
 }
@@ -105,9 +133,10 @@ async function cachedShell() {
 // ---- install: the shell, verified ----------------------------------------------
 
 // `cache: 'reload'` keeps the HTTP cache out of the precache: without it we can
-// persist bytes that were already stale before this worker existed.
+// persist bytes that were already stale before this worker existed. Not where the name
+// says what is in it: the page has just downloaded those.
 async function fetchForCache(url) {
-  const response = await fetch(url, { cache: 'reload' });
+  const response = await fetch(url, { cache: isImmutableAsset(pathOf(url)) ? 'default' : 'reload' });
   if (!isCacheableResponse(response, { pathname: pathOf(url) })) {
     throw new Error(`Refusing to cache ${url} (status ${response.status}, type ${response.headers.get('content-type')})`);
   }
@@ -152,6 +181,7 @@ async function installShell() {
     );
   } catch (error) {
     // Don't leave a partial generation occupying quota; the next attempt starts clean.
+    opened.delete(SHELL_CACHE);
     await caches.delete(SHELL_CACHE);
     throw error;
   }
@@ -209,8 +239,7 @@ async function ensurePack() {
     const { ready, missing } = await packState();
     if (ready) {
       await promotePack();
-      const total = await measure(PACK_URLS);
-      await broadcast({ type: 'precache-done', loaded: total, total, version });
+      await broadcast({ type: 'precache-done', version });
       return true;
     }
 
@@ -297,6 +326,8 @@ sw.addEventListener('activate', (event) => {
       for (const key of cachesToDelete(await caches.keys(), { keep })) {
         await caches.delete(key);
       }
+      // The browser asks for the page while this worker is still waking up.
+      await sw.registration.navigationPreload?.enable();
       await sw.clients.claim();
       await broadcast({ type: 'sw-activated', version });
       // The pack is deliberately not awaited here: activation must not block on a
@@ -328,7 +359,7 @@ sw.addEventListener('message', (event) => {
         const { ready } = await packState();
         await reply({ type: ready ? 'precache-done' : 'precache-idle', version });
         // Keeping the worker alive for the download is tied to a live client.
-        await ensurePack();
+        if (data.download !== false) await ensurePack();
       })()
     );
   }
@@ -346,14 +377,9 @@ function getArchiveBlob(url) {
   if (blobCache.has(url)) return blobCache.get(url);
 
   const job = (async () => {
-    let response = await matchAcross(url, { path: pathOf(url) });
-    if (!response) {
-      response = await fetch(url);
-      if (!response.ok) throw new Error(`PMTiles fetch failed: ${response.status}`);
-      const cache = await caches.open(PACK_CACHE);
-      await cache.put(url, response.clone());
-    }
-    return response.blob();
+    const response = await matchAcross(url, { path: pathOf(url) });
+    if (!response) blobCache.delete(url); // it may be here next time
+    return response ? response.blob() : null;
   })().catch((error) => {
     blobCache.delete(url);
     throw error;
@@ -370,6 +396,8 @@ async function handleRange(request) {
   }
 
   const blob = await getArchiveBlob(request.url);
+  // Not saved yet: a few KB from the server now, not 60 MB first. The pack saves it.
+  if (!blob) return fetch(request);
   const size = blob.size;
   const match = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
   let start = match && match[1] ? parseInt(match[1], 10) : 0;
@@ -407,12 +435,16 @@ function storeShell(event, response, path) {
 async function networkFirst(event) {
   const { request } = event;
   const path = pathOf(request.url);
+  const online = sw.navigator?.onLine !== false;
+  // Asked for before looking for the fallback, so that looking costs nothing.
+  const answer = (async () => (await event.preloadResponse?.catch(() => null)) || fetch(request))();
+  answer.catch(() => {});
   const fallback = await cachedShell();
-  const plan = navigationPlan({ online: sw.navigator?.onLine !== false, hasCachedShell: Boolean(fallback) });
+  const plan = navigationPlan({ online, hasCachedShell: Boolean(fallback) });
 
   if (plan.mode === 'cache-only') return fallback;
 
-  const network = fetch(request).then((response) => {
+  const network = answer.then((response) => {
     storeShell(event, response, path);
     return response;
   });
@@ -453,8 +485,47 @@ async function cacheFirst(event) {
     return response;
   } catch (error) {
     if (request.mode === 'navigate') return (await cachedShell()) || Response.error();
+    const earlier = await earlierData(path);
+    if (earlier) return earlier;
     throw error;
   }
+}
+
+// ---- online street tiles ----------------------------------------------------------
+
+const SAVED_AT = 'x-saved-at';
+const tileRequests = new Map(); // the page asks early (hooks.client.js), then the map does
+let tilesSaved = 0;
+
+async function fetchTile(event, key) {
+  const response = await fetch(event.request);
+  if (response.status !== 200) return { status: response.status, body: null, headers: {} };
+  const body = await response.arrayBuffer();
+  const headers = { 'content-type': response.headers.get('content-type') || 'application/x-protobuf' };
+  const save = async () => {
+    const cache = await ownCache(TILE_CACHE);
+    await cache.put(key, new Response(body, { headers: { ...headers, [SAVED_AT]: String(Date.now()) } }));
+    if (tilesSaved++ % 50) return;
+    const held = await cache.keys(); // oldest first
+    for (const old of held.slice(0, Math.max(0, held.length - TILE_CACHE_MAX))) await cache.delete(old);
+  };
+  event.waitUntil(save().catch(() => {})); // no room is no reason to draw nothing
+  return { status: 200, body, headers };
+}
+
+/** The copy we have at once, and a newer one for next time if it is getting old. */
+async function savedTile(event) {
+  const url = new URL(event.request.url);
+  const key = url.origin + url.pathname; // without the API key
+  const fromNetwork = async () => {
+    if (!tileRequests.has(key)) tileRequests.set(key, fetchTile(event, key).finally(() => tileRequests.delete(key)));
+    const { status, body, headers } = await tileRequests.get(key);
+    return new Response(body, { status, headers });
+  };
+  const held = await (await ownCache(TILE_CACHE)).match(key).catch(() => null);
+  if (!held) return fromNetwork();
+  if (Date.now() - Number(held.headers.get(SAVED_AT)) > TILE_FRESH_MS) event.waitUntil(fromNetwork().catch(() => {}));
+  return held;
 }
 
 sw.addEventListener('fetch', (event) => {
@@ -467,11 +538,16 @@ sw.addEventListener('fetch', (event) => {
     pathname: sameOrigin ? appPath(url.pathname, base) : url.pathname,
     mode: request.mode,
     destination: request.destination,
-    sameOrigin
+    sameOrigin,
+    host: url.host
   });
 
-  // Cross-origin (Google/Citymapper/tiles) passes straight through.
+  // Anything else cross-origin (Google, Citymapper, place lookups) passes straight through.
   if (strategy === 'passthrough') return;
+  if (strategy === 'tile') {
+    event.respondWith(savedTile(event));
+    return;
+  }
   if (strategy === 'range') {
     event.respondWith(handleRange(request));
     return;

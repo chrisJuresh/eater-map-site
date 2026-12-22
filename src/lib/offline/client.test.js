@@ -214,12 +214,41 @@ describe('enableOfflineWorker (update path)', () => {
     await enable(serviceWorker);
 
     serviceWorker.emit('controllerchange');
-    expect(reload).toHaveBeenCalledTimes(1);
+    serviceWorker.emit('message', { data: { type: 'version', version: 'v3' } });
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
     expect(session.getItem(RELOAD_FLAG)).toBe('1');
 
     // A second claim in the same tab must not loop.
     serviceWorker.emit('controllerchange');
+    serviceWorker.emit('message', { data: { type: 'version', version: 'v4' } });
+    await new Promise((resolve) => setTimeout(resolve));
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  // The page comes from the network first, so after a deploy it is the worker that
+  // catches up with the page. Reloading then drew the whole map twice.
+  it('does not reload when the new worker is the build this tab already runs', async () => {
+    const serviceWorker = makeServiceWorker({ controller: { postMessage: vi.fn() } });
+    await enable(serviceWorker);
+
+    serviceWorker.emit('controllerchange');
+    serviceWorker.emit('message', { data: { type: 'version', version: 'v2' } });
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(reload).not.toHaveBeenCalled();
+    expect(session.getItem(RELOAD_FLAG)).toBeNull();
+  });
+
+  it('reloads when the new worker does not say which build it is', async () => {
+    vi.useFakeTimers();
+    try {
+      const serviceWorker = makeServiceWorker({ controller: { postMessage: vi.fn() } });
+      await enable(serviceWorker);
+      serviceWorker.emit('controllerchange');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not reload on the first-ever claim', async () => {

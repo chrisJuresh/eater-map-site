@@ -5,6 +5,7 @@
 
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import { BASEMAP_HANDOFF_ZOOM, ONLINE_TILE_URL } from '../constants.js';
+import { RAIL_LAYER, RAIL_MAX_ZOOM } from './railPacks.js';
 import { isDark, lineColorOnDark, lineColorOnLight, toHex, toRgb } from '../theme.js';
 
 function assetUrl(path) {
@@ -19,19 +20,15 @@ const DARK_LAND = '#23262b';
 const ATTRIBUTION =
   '<a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a> &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
 
-// Every line that takes you into London, from a bundled GeoJSON (Protomaps omits most
-// rail from low-zoom tiles and never colour-codes it). Each is drawn once, however many
-// tracks it has, and lines that run together lie side by side as bands of one stroke.
+// Every line that takes you into London, from static/tube-lines.geojson (Protomaps omits
+// most rail from low-zoom tiles and never colour-codes it). Each is drawn once, however
+// many tracks it has, and lines that run together lie side by side as bands of one stroke.
 // The builder (data-pipeline/scripts/rail-network.mjs) bakes in, where it applies:
 //   n     how many lines share the corridor
 //   oi    which band this one is, counted in band widths right of the centre
 //   over  a TfL line runs here, so the corridor is drawn over those without one
-//   lod   0 to 3: see RAIL_LOD
-const TUBE_SOURCE = { type: 'geojson', data: '/tube-lines.geojson' };
-// What counts as running together depends on how many metres a pixel is, so the network
-// is there four times over and each zoom draws one. Steps at whole zooms only: a filter is
-// read once per tile.
-const RAIL_LOD = ['==', ['get', 'lod'], ['step', ['zoom'], 0, 10, 1, 12, 2, 14, 3]];
+// Cut into tiles at build time (see railPacks.js); MapView registers the protocol.
+const TUBE_SOURCE = { type: 'vector', tiles: ['rail://{z}/{x}/{y}'], maxzoom: RAIL_MAX_ZOOM };
 // Bands share the width a line alone would have, down to MIN_BAND, where a colour stops
 // being readable. Under that the stroke widens instead.
 const RAIL_ZOOMS = [6, 8, 10, 13, 16];
@@ -93,7 +90,8 @@ const railLayer = (id, over, casing, paint) => ({
   id,
   type: 'line',
   source: 'tube',
-  filter: ['all', RAIL_LOD, is('casing', casing), is('over', over)],
+  'source-layer': RAIL_LAYER,
+  filter: ['all', ['has', casing ? 'casing' : 'color'], is('over', over)],
   // A casing's round end would sit on top of the line it runs into.
   layout: { 'line-join': 'round', 'line-cap': casing ? 'butt' : 'round' },
   paint: { ...paint, 'line-offset': RAIL_OFFSET, 'line-opacity': LINE_OPACITY }
@@ -145,6 +143,7 @@ const stationDotLayer = (dark) => ({
   id: STATION_LAYER,
   type: 'symbol',
   source: 'tube',
+  'source-layer': RAIL_LAYER,
   minzoom: 10,
   filter: ['==', ['get', 'station'], true],
   layout: {
@@ -164,6 +163,7 @@ const stationLabelLayer = (dark) => ({
   id: 'rail-station-labels',
   type: 'symbol',
   source: 'tube',
+  'source-layer': RAIL_LAYER,
   minzoom: 13.5,
   filter: ['==', ['get', 'station'], true],
   layout: {

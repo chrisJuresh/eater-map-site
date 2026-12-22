@@ -11,7 +11,10 @@ export default defineConfig({
   },
   build: {
     // maplibre-gl is a single large (legitimate) chunk; silence the default nag.
-    chunkSizeWarningLimit: 1600
+    chunkSizeWarningLimit: 1600,
+    // The generated data stays in files of its own, however small: written into the
+    // scripts, every visit would wait for all of it.
+    assetsInlineLimit: (file) => (file.includes('/lib/generated/') ? false : undefined)
   },
   test: {
     environment: 'node',

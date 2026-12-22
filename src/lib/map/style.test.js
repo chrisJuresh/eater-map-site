@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import { contrast, toRgb } from '../theme.js';
 import { STATION_ICON, STATION_LAYER, buildLocalStyle, buildOnlineStyle, stationIcon } from './style.js';
 
@@ -36,6 +37,21 @@ const difference = (a, b) => {
   return 100 * Math.hypot(...p.map((v, i) => v - q[i]));
 };
 const layer = (style, id) => style.layers.find((l) => l.id === id);
+
+// The app does not have MapLibre check them (MapView's `validateStyle`), so this does.
+describe('every style', () => {
+  it('is valid', () => {
+    for (const build of [buildLocalStyle, buildOnlineStyle]) {
+      for (const dark of [false, true]) {
+        const style = JSON.parse(JSON.stringify(build(dark)));
+        // Absolute in a browser; there is no address here to complete them with.
+        style.glyphs = `https://example.test${style.glyphs}`;
+        style.sprite = `https://example.test${style.sprite}`;
+        expect(validateStyleMin(style).map((e) => e.message)).toEqual([]);
+      }
+    }
+  });
+});
 
 describe('stations', () => {
   it('are squares, in an image that takes the theme\'s colours', () => {

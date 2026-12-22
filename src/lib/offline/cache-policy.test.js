@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   NAVIGATION_TIMEOUT_MS,
+  TILE_CACHE,
+  dataName,
   appPath,
   cacheNames,
   cachesToDelete,
@@ -44,18 +46,22 @@ describe('strategyFor', () => {
   it('routes PMTiles to the Range handler and leaves cross-origin alone', () => {
     expect(strategyFor({ pathname: '/basemap/detail.pmtiles' })).toBe('range');
     expect(strategyFor({ pathname: '/anything', sameOrigin: false })).toBe('passthrough');
+    expect(strategyFor({ pathname: '/tiles/v4/8/127/85.mvt', sameOrigin: false, host: 'api.protomaps.com' })).toBe('tile');
   });
 });
 
 describe('partitionPrecache', () => {
   const manifest = {
-    build: ['/_app/immutable/entry/start.js', '/_app/immutable/assets/app.css'],
+    build: [
+      '/_app/immutable/entry/start.js',
+      '/_app/immutable/assets/app.css',
+      '/_app/immutable/assets/places.DzNrxCAS.json',
+      '/_app/immutable/assets/rail-low.vYa6KA0E.bin'
+    ],
     prerendered: [],
     files: [
       '/manifest.webmanifest',
       '/icons/icon-192.png',
-      '/tube-lines.geojson',
-      '/data/restaurants.json',
       '/basemap/detail.pmtiles',
       '/basemap/fonts/Noto/0-255.pbf'
     ]
@@ -70,12 +76,16 @@ describe('partitionPrecache', () => {
     expect(shell).toContain('/icons/icon-192.png');
 
     expect(shell).not.toContain('/basemap/detail.pmtiles');
-    expect(shell).not.toContain('/data/restaurants.json');
-    expect(shell).not.toContain('/tube-lines.geojson');
+    expect(shell).not.toContain('/_app/immutable/assets/places.DzNrxCAS.json');
+    expect(shell).not.toContain('/_app/immutable/assets/rail-low.vYa6KA0E.bin');
 
-    expect(pack).toEqual(
-      expect.arrayContaining(['/basemap/detail.pmtiles', '/basemap/fonts/Noto/0-255.pbf', '/data/restaurants.json', '/tube-lines.geojson'])
-    );
+    // The data goes first: 75 MB of streets is no use without it.
+    expect(pack).toEqual([
+      '/_app/immutable/assets/places.DzNrxCAS.json',
+      '/_app/immutable/assets/rail-low.vYa6KA0E.bin',
+      '/basemap/detail.pmtiles',
+      '/basemap/fonts/Noto/0-255.pbf'
+    ]);
   });
 
   it('never lists the same url in both tiers', () => {
@@ -96,6 +106,23 @@ describe('partitionPrecache', () => {
     expect(shell).toContain('/app/');
     expect(shell).toContain('/app/icons/icon-192.png');
     expect(pack).toEqual(['/app/basemap/detail.pmtiles']);
+  });
+});
+
+describe('dataName', () => {
+  it('knows the same file from another build, and only data files', () => {
+    expect(dataName('/_app/immutable/assets/places.DzNrxCAS.json')).toBe('places.json');
+    expect(dataName('/_app/immutable/assets/places.x-_45678.json')).toBe('places.json');
+    expect(dataName('/_app/immutable/assets/rail-12-2046-1361.vYa6KA0E.bin')).toBe('rail-12-2046-1361.bin');
+    expect(dataName('/_app/immutable/assets/0.CiguVOWW.css')).toBeNull();
+    expect(dataName('/basemap/sprites/light.json')).toBeNull();
+  });
+});
+
+describe('the street tile cache', () => {
+  it('outlives every build', () => {
+    expect(cachesToDelete([TILE_CACHE, 'eater-pack-v1'], { keep: ['v2'] })).toEqual(['eater-pack-v1']);
+    expect(orderCachesForLookup([TILE_CACHE, 'eater-pack-v1'], 'v1')).toEqual(['eater-pack-v1']);
   });
 });
 
@@ -241,8 +268,7 @@ describe('isAllowedRuntimeCache', () => {
   it('allows only known app paths', () => {
     expect(isAllowedRuntimeCache('/data/restaurants.json')).toBe(true);
     expect(isAllowedRuntimeCache('/basemap/sprites/light.png')).toBe(true);
-    expect(isAllowedRuntimeCache('/tube-lines.geojson')).toBe(true);
-    expect(isAllowedRuntimeCache('/stations.json')).toBe(true);
+    expect(isAllowedRuntimeCache('/_app/immutable/assets/places.DzNrxCAS.json')).toBe(true);
     expect(isAllowedRuntimeCache('/_app/immutable/chunks/x.js')).toBe(true);
     expect(isAllowedRuntimeCache('/some/tracking/beacon')).toBe(false);
     expect(isAllowedRuntimeCache('/search?q=whatever')).toBe(false);
