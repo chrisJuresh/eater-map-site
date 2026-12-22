@@ -7,8 +7,9 @@
 //   composited at a flat MARKER_LAYER_OPACITY (0.8) so overlaps never darken
 // - a restaurant fades by how sure you are to eat there: open, then hours unknown,
 //   then closed, each on a layer of its own UNDER the one before (`lookOf`). An icon
-//   says why where it is worth knowing from the map: grey "?" for unknown, amber "!"
-//   for temporarily closed. Shut for good is a cross, not a dot
+//   says why where it is worth knowing from the map: grey "?" for unknown, grey clock
+//   for closing before you could eat, amber "!" for temporarily closed. Shut for good is
+//   a cross, not a dot
 // - the priced ("38 Best London") markers ON TOP of the regular ones
 // - the selected marker drawn above everything, larger, in a dark ring of its own
 // - selecting a marker in a stack fans the stack open (geometry in fan.js)
@@ -57,11 +58,11 @@ const LAYER_ID = 'restaurant-dots';
 const OPEN = { state: 'open', faded: false };
 
 /** What a marker says: 'open', 'check' (hours unknown, or signs it may have closed),
- *  'closed' (at this hour), 'paused' (for now) or 'gone' (for good). With opening
+ *  'late' (open, but not for long enough to eat), 'closed' (at this hour), 'paused' (for now) or 'gone' (for good). With opening
  *  hours left out of it (`anyTime`), not knowing them is no reason to check. */
 export function lookOf({ state, faded }, restaurant, anyTime = false) {
   if (state === 'gone' || state === 'paused') return state;
-  if (faded) return 'closed';
+  if (faded) return state === 'late' ? 'late' : 'closed';
   return (state === 'unknown' && !anyTime) || restaurant?.mayHaveClosed ? 'check' : 'open';
 }
 
@@ -71,6 +72,7 @@ export function lookOf({ state, faded }, restaurant, anyTime = false) {
 const LOOKS = {
   open: { scale: 1, fan: 1, opacity: MARKER_LAYER_OPACITY, wash: 0 },
   check: { scale: CHECK_SCALE, fan: FAN_CHECK_SCALE, opacity: CHECK_LAYER_OPACITY, wash: 0.35 },
+  late: { scale: CHECK_SCALE, fan: FAN_CHECK_SCALE, opacity: CHECK_LAYER_OPACITY, wash: 0.35 },
   closed: { scale: CLOSED_SCALE, fan: FAN_CLOSED_SCALE, opacity: CLOSED_LAYER_OPACITY, wash: 0.55 },
   paused: { scale: CLOSED_SCALE, fan: FAN_PAUSED_SCALE, opacity: CLOSED_LAYER_OPACITY, wash: 0.55 },
   gone: { scale: GONE_SCALE, fan: FAN_GONE_SCALE, opacity: CLOSED_LAYER_OPACITY, wash: 0 }
@@ -123,19 +125,31 @@ const BADGE_SCALE = 0.58;
 const BADGE_READABLE = 3.2;
 
 /** The icon on a dot's shoulder: an amber "!" when it is shut for now, a grey "?" when
- *  nobody knows. Too small to read, the amber stays as a speck, being rare and a
+ *  nobody knows, a grey clock when you would get there too late. Too small to read, the amber stays as a speck, being rare and a
  *  colour of its own; hundreds of grey ones would only be grit. */
 function drawBadge(ctx, x, y, radius, ring, kind) {
-  if (kind === 'check' && radius < BADGE_READABLE) return;
+  if (kind !== 'paused' && radius < BADGE_READABLE) return;
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fillStyle = kind === 'check' ? '#5b606b' : '#ff9500';
+  ctx.fillStyle = kind === 'paused' ? '#ff9500' : '#5b606b';
   ctx.fill();
   ctx.lineWidth = Math.min(1.5, radius * 0.3);
   ctx.strokeStyle = ring;
   ctx.stroke();
   if (radius < BADGE_READABLE) return;
   ctx.fillStyle = '#ffffff';
+  if (kind === 'late') {
+    // Hands only: the badge is the clock face.
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = radius * 0.25;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y - radius * 0.56);
+    ctx.lineTo(x, y + radius * 0.06);
+    ctx.lineTo(x + radius * 0.42, y + radius * 0.3);
+    ctx.stroke();
+    return;
+  }
   if (kind === 'check') {
     // Drawn rather than typed: a font's "?" goes soft at this size.
     ctx.strokeStyle = '#ffffff';
@@ -446,7 +460,7 @@ export class MarkerRenderer {
   layerOf({ restaurant, motion }) {
     if (motion && (motion.open > 0 || motion.active > 0)) return 'raised';
     const look = this.lookOf(restaurant);
-    if (look !== 'open') return look === 'paused' ? 'closed' : look;
+    if (look !== 'open') return { paused: 'closed', late: 'check' }[look] ?? look;
     return restaurant.priceRange ? 'priced' : 'regular';
   }
 
@@ -731,7 +745,7 @@ export class MarkerRenderer {
     const look = markerLook(radius);
     // Just enough margin for the ring and shadow. Zoomed out there are well over a
     // thousand of these per frame, and blank margin costs as much as ink.
-    const badgeSize = kind === 'paused' || kind === 'check' ? radius * BADGE_SCALE : 0;
+    const badgeSize = ['paused', 'check', 'late'].includes(kind) ? radius * BADGE_SCALE : 0;
     const size = Math.max(radius + look.stroke / 2 + look.shadowBlur + look.shadowY + 1, radius * 0.7 + badgeSize + 1) * 2;
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(size * dpr);
