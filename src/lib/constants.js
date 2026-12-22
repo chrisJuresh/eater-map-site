@@ -163,10 +163,6 @@ export const LIST_RADIUS_STOPS = [
   [11, 10],
   [15, 11.5]
 ];
-/** What they are painted while they are on their own: gold coins, with a dark edge that
- *  keeps them apart from the Circle line. The tube has taken most other colours, and
- *  red is an ordinary restaurant. The same in dark. */
-export const LIST_COLORS = { fill: '#ffc233', price: '#3a2500', edge: '#5c3c00' };
 /** How far the map fades back behind them. */
 export const LIST_VEIL_OPACITY = 0.55;
 /** Opacity of their layers then, for closed, hours unknown and open: over a faded map
@@ -214,32 +210,17 @@ export const FAN_FADE_RATE = 16;
 /** Room kept between an open fan and whatever chrome is around it. */
 export const FAN_EDGE_PAD = 12;
 
-/** Marker fill by price tier. In dark, the near-black tier turns near-white and the
- *  others are a shade lighter, so all of them stand off the land. */
-export function markerColor(priceRange, dark = false) {
-  if (dark) {
-    if (priceRange === '$$') return '#3b88ee';
-    if (priceRange === '$$$') return '#9b6fe0';
-    if (priceRange === '$$$$') return '#e8e8ed';
-  }
-  if (priceRange === '$') return '#2aa36b';
-  if (priceRange === '$$') return '#2b7de9';
-  if (priceRange === '$$$') return '#8c5bd4';
-  if (priceRange === '$$$$') return '#2c2c2e';
-  return '#ef5a43';
-}
+/** What a restaurant's dot is painted. The Eater 38 are ink with a gold edge and price,
+ *  whatever that price: the tube has taken most colours, and between them these two stand
+ *  off the land, light or dark. */
+export const MARKER_COLOR = '#ef5a43';
+export const LIST_COLORS = { ink: '#1f2430', gold: '#ffc233' };
 
 /** A colour half way to its own grey, for a restaurant that is closed. */
 export function halfGrey(hex) {
   const rgb = channels(hex);
   const grey = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
   return toHex(rgb.map((c) => (c + grey) / 2));
-}
-
-/** `share` of the way from one colour to another. */
-export function mixColors(from, to, share) {
-  const target = channels(to);
-  return toHex(channels(from).map((c, i) => c + (target[i] - c) * share));
 }
 
 const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
