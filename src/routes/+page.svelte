@@ -13,6 +13,7 @@
   import ZoomControls from '$lib/ui/ZoomControls.svelte';
   import OpenFilter from '$lib/ui/OpenFilter.svelte';
   import PriceFilter from '$lib/ui/PriceFilter.svelte';
+  import MapCredit from '$lib/ui/MapCredit.svelte';
   import LinesPopup from '$lib/ui/LinesPopup.svelte';
   import RoadmapMenu from '$lib/ui/RoadmapMenu.svelte';
   import Sidebar from '$lib/ui/Sidebar.svelte';
@@ -230,11 +231,7 @@
     <RoadmapMenu />
     <LinesPopup {app} />
 
-    <div class="attribution">
-      <a href="https://protomaps.com" target="_blank" rel="noreferrer">Protomaps</a>
-      <span aria-hidden="true">·</span>
-      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>
-    </div>
+    <MapCredit {app} />
   </section>
 
   <Sidebar {app} onSelectFromList={selectFromList} />
@@ -301,34 +298,6 @@
     pointer-events: none;
   }
 
-  /* A 22px glass pill centred against the bottom control row (price / roadmap). */
-  .attribution {
-    position: absolute;
-    right: 130px;
-    bottom: calc(max(12px, env(safe-area-inset-bottom)) + (var(--control-h-sm) - 22px) / 2);
-    z-index: 8;
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    height: 22px;
-    padding: 0 9px;
-    border-radius: var(--r-full);
-    background: var(--glass);
-    -webkit-backdrop-filter: var(--glass-filter);
-    backdrop-filter: var(--glass-filter);
-    box-shadow: var(--glass-rim);
-    font-size: 11px;
-  }
-
-  .attribution a {
-    color: var(--label-secondary);
-    text-decoration: none;
-  }
-
-  .attribution a:hover {
-    text-decoration: underline;
-  }
-
   @media (max-width: 820px) {
     .app-shell {
       display: block;
@@ -342,12 +311,6 @@
     .filters {
       flex-direction: column-reverse;
       align-items: flex-start;
-    }
-
-    /* No room beside the price filter — sit one gap above the bottom row. */
-    .attribution {
-      right: 12px;
-      bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--control-h-sm) + 6px);
     }
   }
 </style>
