@@ -29,6 +29,14 @@ describe('annotateRestaurants', () => {
     expect(annotated[0].searchText).toContain('dinner');
   });
 
+  it('finds a merged restaurant by any spelling its guides used', () => {
+    const [merged] = annotateRestaurants([
+      { ...raw[0], name: 'Ducksoup', sources: [{ name: 'Ducksoup' }, { name: 'Duck Soup' }] }
+    ]);
+    expect(filterRestaurants([merged], 'duck soup', 'all')).toEqual([merged]);
+    expect(filterRestaurants([merged], 'ducksoup', 'all')).toEqual([merged]);
+  });
+
   it('spreads exact-duplicate coordinates into a ring (all members offset)', () => {
     const a = annotated[0];
     const c = annotated[2];
