@@ -423,7 +423,7 @@ export class MarkerRenderer {
 
     this.drawUserLocation(ctx, userLocation, z);
     if (root) this.drawRoot(ctx, map.project([root.lng, root.lat]));
-    this.drawTails(ctx, raisedMarkers);
+    this.drawLegs(ctx, raisedMarkers, radius);
     raisedMarkers.sort((a, b) => a.motion.active - b.motion.active); // stable: still north to south
     for (const marker of raisedMarkers) {
       const { open, active } = marker.motion;
@@ -459,30 +459,26 @@ export class MarkerRenderer {
     ctx.fill();
   }
 
-  /** A tail on each displaced dot, tapering to where the restaurant really is. Most
-   *  real spots are under the dot that was tapped, and most of the way there under
-   *  one dot or another, so it has to say which way even when only its first few px
-   *  show. None on a dot that still covers its own real spot. */
-  drawTails(ctx, markers) {
+  /** A thin line from each displaced dot back to where the restaurant really is,
+   *  under the dots. Fades out as the dot nears home, where it would only be a stub.
+   *  The selected dot's is drawn by `drawPointer` instead. */
+  drawLegs(ctx, markers, radius) {
+    const { leg } = this.inks;
     ctx.save();
-    for (const { restaurant, x, y, home, motion } of markers) {
-      const status = this.statusOf(restaurant);
-      const radius = FAN_MARKER_RADIUS * fanScale(status);
-      const length = Math.hypot(motion.x, motion.y);
-      const strength = clamp((length - radius) / 6, 0, 1) * motion.open * (1 - motion.active);
+    ctx.lineCap = 'round';
+    for (const { x, y, home, motion } of markers) {
+      const strength = clamp((Math.hypot(motion.x, motion.y) - radius) / 10, 0, 1) * motion.open * (1 - motion.active);
       if (!strength) continue;
-      const wide = (radius * 0.6) / length;
-      ctx.fillStyle = this.colorOf(restaurant);
-      ctx.globalAlpha = strength * (status.faded ? 0.35 : 0.6);
-      ctx.beginPath();
-      ctx.moveTo(home.x, home.y);
-      ctx.lineTo(x - motion.y * wide, y + motion.x * wide);
-      ctx.lineTo(x + motion.y * wide, y - motion.x * wide);
-      ctx.closePath();
-      ctx.fill();
       ctx.globalAlpha = strength;
       ctx.beginPath();
+      ctx.moveTo(home.x, home.y);
+      ctx.lineTo(x, y);
+      ctx.strokeStyle = `rgba(${leg}, 0.45)`;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      ctx.beginPath();
       ctx.arc(home.x, home.y, 2, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${leg}, 0.7)`;
       ctx.fill();
     }
     ctx.restore();
@@ -502,12 +498,12 @@ export class MarkerRenderer {
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(home.x, home.y);
-    for (const [color, width] of [[ring, 5], [selected, 2]]) {
+    for (const [color, width] of [[ring, 3.5], [selected, 1.5]]) {
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
       ctx.stroke();
     }
-    for (const [color, size] of [[ring, 6.5], [selected, 5], [this.colorOf(restaurant), 3]]) {
+    for (const [color, size] of [[ring, 5.5], [selected, 4], [this.colorOf(restaurant), 2.5]]) {
       ctx.beginPath();
       ctx.arc(home.x, home.y, size, 0, Math.PI * 2);
       ctx.fillStyle = color;
