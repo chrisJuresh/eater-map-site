@@ -247,11 +247,11 @@ src/
      zoom changes can the chosen dot, if it has parted from the first, take over as
      the one that stays put.
   4. *What you press is what you see*: hit testing uses the positions being drawn.
-  5. *It says where each place really is.* Most real spots are under the tapped dot,
-     so a thin line to them was mostly hidden. Each dot has a tail in its own colour
-     instead, wide at the dot and tapering to the spot, which gives the direction even
-     when only its first few px show. The selected dot's line and spot are drawn over
-     every other dot.
+  5. *It says where the one you picked really is.* Every displaced dot has a thin line
+     to its real spot, under the dots, so many of those spots are covered. Only the
+     selected dot's line and spot are drawn over every other dot. Drawing them all on
+     top would bury the tapped dot in specks, and wide tapered tails were tried and
+     were too cluttered.
 
   Closed restaurants are smaller in a fan, by how closed they are (`fanScale`): shut at
   the moment, for some weeks, for good.
