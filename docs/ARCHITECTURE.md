@@ -305,7 +305,10 @@ src/
   script in `app.html` decides, before the first paint, and writes `data-theme` on
   `<html>`; the switch goes through the same script (`toggleTheme`).
   CSS tokens, the map style (`darkFlavor`) and the marker
-  inks all follow that attribute, so chrome and map can never disagree. A component
+  inks all follow that attribute, so chrome and map can never disagree. Layers whose
+  colour is read from the feature (parks, land cover, rail lines) are in the style twice,
+  once per theme, and switching only swaps their opacity (`themed` in `style.js`):
+  changing such a colour makes MapLibre rebuild every tile, which lagged on phones. A component
   never states a colour of its own: add a token with a value in both blocks of
   `app.css`. The page used to be light-only, and Android browsers with a dark mode
   for web pages then recoloured the panels and left the map (a canvas) bright. So the
