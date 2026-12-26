@@ -72,6 +72,8 @@ describe('statusFields', () => {
   it('carries what Google says, unless the place is gone', () => {
     const google = { rating: 4.6, ratings: 765 };
     expect(statusFields({ name: 'X', google })).toEqual({ google });
+    expect(statusFields({ name: 'X', google: { ...google, website: 'https://x.test', phone: '1' } })).toEqual({ google });
+    expect(statusFields({ name: 'X', google: { phone: '1' } })).toEqual({});
     expect(statusFields({ name: 'X', closed: 'temporary', google })).toEqual({ closed: 'temporary', google });
     expect(statusFields({ name: 'X', closed: 'permanent', google })).toEqual({ closed: 'permanent' });
   });

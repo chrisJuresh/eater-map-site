@@ -17,7 +17,8 @@
 //       "doubt": true,              signs it may have closed, but no proof
 //       "google": {                 what Google Maps says of it; every part optional
 //         "rating": 4.6, "ratings": 765, "kind": "Indian",
-//         "price": "$$", "spend": "£20–30", "text": "…" },
+//         "price": "$$", "spend": "£20–30", "text": "…",
+//         "website": "https://…", "phone": "020 …" },   see contacts.mjs
 //       "checked": "2026-12-21",
 //       "by": "hand"                  never overwritten by a refresh
 //   }] }
@@ -118,7 +119,10 @@ export function statusFields(place, warn = console.warn) {
   if (!place) return {};
   const out = {};
   if (place.checked) out.checked = place.checked;
-  if (place.google && place.closed !== 'permanent') out.google = place.google;
+  if (place.google && place.closed !== 'permanent') {
+    const { website, phone, ...google } = place.google; // contacts.mjs has used these
+    if (Object.keys(google).length) out.google = google;
+  }
   if (place.closed) {
     out.closed = place.closed;
     if (place.closed === 'temporary' && /^\d{4}-\d\d-\d\d$/.test(place.until || '')) out.closedUntil = place.until;
