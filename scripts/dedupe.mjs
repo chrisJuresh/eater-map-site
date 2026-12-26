@@ -32,6 +32,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { bookingLinks } from './booking.mjs';
+import { contactFields } from './contacts.mjs';
 import { indexStatus, placeFor, statusFields } from './place-status.mjs';
 
 const args = process.argv.slice(2);
@@ -284,6 +285,7 @@ function mergeCluster(cluster) {
   const websiteUrls = uniqUrls(cluster.map((e) => e.websiteUrl));
   const phones = uniqVals(cluster.map((e) => e.phone));
   const bookings = bookingLinks(ordered);
+  const place = placeFor(placeStatus, cluster.map((e) => e.id));
   const tips = {};
   for (const key of TIPS) {
     const value = firstNonEmpty(ordered, key);
@@ -302,14 +304,13 @@ function mergeCluster(cluster) {
     lat: primary.lat,
     lon: primary.lon,
     priceRange: cluster.find(priced)?.priceRange,
-    phone: phones[0] || '',
-    phones,
-    websiteUrl: websiteUrls[0] || '',
-    websiteUrls,
+    ...contactFields(
+      { name, websiteUrls, phones, googleMapsUrl: primary.googleMapsUrl || firstNonEmpty(cluster, 'googleMapsUrl') },
+      place
+    ),
     ...(bookings.length ? { bookings } : {}),
     ...tips,
-    ...statusFields(placeFor(placeStatus, cluster.map((e) => e.id))),
-    googleMapsUrl: primary.googleMapsUrl || firstNonEmpty(cluster, 'googleMapsUrl'),
+    ...statusFields(place),
     entryUrl: primary.entryUrl,
     pageTitle: primary.pageTitle,
     description: descriptions[0]?.text || primary.description || '',

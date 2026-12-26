@@ -199,6 +199,9 @@ src/
   `data.js` is Eater's price or else Google's, and is what the list, the panel
   and search use; the dots, the Eater 38 switch and the list's order use `priceRange`,
   which must stay Eater's own, because having one is what marks the 38.
+- **Website, phone, Google Maps link**: the guides' own, unless Google has none that
+  agrees, when Google's replaces them (`scripts/contacts.mjs`, at the dedupe). The Maps
+  link is to the exact place once Google has been asked, not a search for its name.
 - **Rail overlay**: every line that serves London, in its own colour, followed to where
   it ends (Penzance, Edinburgh). National Rail is by brand, not company: Thameslink,
   Southern, Great Northern and the Gatwick Express are four lines, one operator. TfL's

@@ -1,7 +1,7 @@
 // Re-check which restaurants have closed, and when the rest open, against Google
-// Places, and bring back what Google says of each: rating, kind of food, price and a
-// line of description. Made to run every day on a few restaurants: at the default limits it gets
-// round all of them about once a month.
+// Places, and bring back what Google says of each: rating, kind of food, price, a line
+// of description, website and phone. Made to run every day on a few restaurants: at the
+// default limits it gets round all of them about once a month.
 //
 //   node data-pipeline/scripts/refresh-status.mjs \
 //     --restaurants static/data/restaurants.json --status place-status.json --usage usage.json
@@ -32,7 +32,8 @@ const GONE_RECHECK_DAYS = 180; // the odd closed place does come back
 
 const API = 'https://places.googleapis.com/v1/places';
 const FIELDS = ['id', 'displayName', 'location', 'businessStatus', 'regularOpeningHours.periods', 'currentOpeningHours.periods', 'currentOpeningHours.specialDays',
-  'types', 'primaryType', 'primaryTypeDisplayName', 'rating', 'userRatingCount', 'priceLevel', 'priceRange', 'editorialSummary'];
+  'types', 'primaryType', 'primaryTypeDisplayName', 'rating', 'userRatingCount', 'priceLevel', 'priceRange', 'editorialSummary',
+  'websiteUri', 'nationalPhoneNumber'];
 const LANGUAGE = { languageCode: 'en-GB', regionCode: 'GB' };
 
 /** Google counts its months, and its days, in California. */
@@ -150,7 +151,7 @@ function spendOf(range) {
   return to > from ? `£${from}–${to}` : `£${from}+`;
 }
 
-/** Google's rating, kind of food, price and description, or null if it has none. */
+/** Google's rating, kind of food, price, description, website and phone, or null if it has none. */
 export function aboutPlace(place) {
   // An id can turn out to be the building, or a nursery of the same name.
   if (!place.types?.some((t) => SOMEWHERE_TO_EAT.includes(t))) return null;
@@ -160,7 +161,9 @@ export function aboutPlace(place) {
     kind: kindOf(place),
     price: TIERS[place.priceLevel],
     spend: spendOf(place.priceRange),
-    text: place.editorialSummary?.text
+    text: place.editorialSummary?.text,
+    website: place.websiteUri,
+    phone: place.nationalPhoneNumber
   };
   for (const key of Object.keys(about)) if (!about[key]) delete about[key];
   return Object.keys(about).length ? about : null;
