@@ -155,6 +155,12 @@ describe('aboutPlace', () => {
     expect(aboutPlace({ types: food })).toBeNull();
   });
 
+  it('takes the website and phone', () => {
+    expect(aboutPlace({ types: food, websiteUri: 'https://kiln.test/', nationalPhoneNumber: '020 7234 3456' })).toEqual({
+      website: 'https://kiln.test/', phone: '020 7234 3456'
+    });
+  });
+
   it('looks past a plain "Restaurant" for the cuisine', () => {
     const plain = { primaryType: 'restaurant', primaryTypeDisplayName: { text: 'Restaurant' } };
     expect(aboutPlace({ ...plain, types: ['brunch_restaurant', 'middle_eastern_restaurant', ...food] }).kind).toBe('Middle Eastern');
