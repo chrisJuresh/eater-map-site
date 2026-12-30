@@ -474,8 +474,8 @@ function themed(buildLayers, dark) {
 
 function localLayers(dark) {
   const flavor = buildFlavor(dark);
-  // Coarse whole-country tiles below the handoff zoom; detailed restaurant-area
-  // tiles at/above it. Namespacing keeps the two layer sets' ids unique.
+  // Coarse whole-country tiles below the handoff zoom; detailed tiles
+  // (London and restaurant areas) at/above it. Namespacing keeps the two layer sets' ids unique.
   const gbLayers = withNature(layers('gb', flavor, { lang: 'en' }), dark).map((layer) => ({
     ...layer,
     maxzoom: BASEMAP_HANDOFF_ZOOM
@@ -492,7 +492,7 @@ function localLayers(dark) {
 
 const onlineLayers = (dark) => composeTransit(withNature(layers('world', buildFlavor(dark), { lang: 'en' }), dark), dark);
 
-/** Offline: bundled GB tiles (coarse country + detailed restaurant areas). */
+/** Offline: bundled GB tiles (coarse country + detailed London and restaurant areas). */
 export function buildLocalStyle(dark = false) {
   return {
     version: 8,

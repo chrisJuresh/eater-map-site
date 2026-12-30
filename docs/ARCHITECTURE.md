@@ -245,7 +245,7 @@ src/
   to eat; `PARK_NAME_ZOOM` decides which names win the room. London's buried rivers (the
   Fleet, the Tyburn) are left out by name, as the tiles do not mark them. A test holds
   water, shoreline and parks a set distance apart in colour.
-- **Basemaps**: offline = bundled pmtiles (GB coarse ≤z9 + detail ≥z9, background
+- **Basemaps**: offline = bundled pmtiles (GB coarse ≤z9 + detail ≥z9 for Greater London, Grays and wherever there are restaurants, background
   layer removed so undownloaded voids show the CSS "offline" watermark),
   bounded to GB with a viewport-fit min zoom; online = Protomaps API (key is
   domain-restricted, safe in the bundle), unbounded, minZoom 2. Swap follows
@@ -456,7 +456,7 @@ src/
 - **Offline**: two versioned cache generations, two tiers.
   `eater-shell-<version>` (HTML, `_app`, icons, manifest) installs synchronously
   and is verified — install fails rather than let a half-built shell take over.
-  `eater-pack-<version>` (data, rail, basemap ≈ 85 MB) downloads in the
+  `eater-pack-<version>` (data, rail, basemap ≈ 108 MB) downloads in the
   background with byte progress (`precache-progress/done/error/idle` messages),
   copying any file whose ETag has not changed from the previous generation, and
   only "promotes" — dropping the previous generation — once every entry
