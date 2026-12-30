@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { RELOAD_FLAG, RESET_FLAG, disableOfflineWorker, enableOfflineWorker, requestOfflinePack, setupOfflineWorker } from './client.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ASK_AGAIN_MS, RELOAD_FLAG, RESET_FLAG, disableOfflineWorker, enableOfflineWorker, packStateAfter, requestOfflinePack, setupOfflineWorker } from './client.js';
 
 function makeSession() {
   const store = new Map();
@@ -66,9 +66,10 @@ describe('requestOfflinePack', () => {
   const flush = () => new Promise((resolve) => setTimeout(resolve));
   const setUp = ({ controller = null, active = makeWorker('activating') } = {}) => {
     const serviceWorker = Object.assign(makeServiceWorker({ controller }), { ready: Promise.resolve({ active }) });
+    const network = makeEventTarget();
     let settle;
-    const stop = requestOfflinePack({ serviceWorker, settled: new Promise((resolve) => (settle = resolve)) });
-    return { serviceWorker, active, settle, stop };
+    const stop = requestOfflinePack({ serviceWorker, network, settled: new Promise((resolve) => (settle = resolve)) });
+    return { serviceWorker, active, network, settle, stop };
   };
 
   it('starts the download on a first visit, before the worker controls the page', async () => {
@@ -99,6 +100,64 @@ describe('requestOfflinePack', () => {
     expect(next.postMessage.mock.calls).toEqual([[DOWNLOAD]]);
     stop();
     expect(serviceWorker.count('controllerchange')).toBe(0);
+  });
+
+  describe('when the browser stops the worker in the middle', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const asked = (worker) => worker.postMessage.mock.calls.filter(([message]) => message.download !== false).length;
+    const started = async () => {
+      const it = setUp({ controller: makeWorker('activated') });
+      it.settle();
+      await vi.advanceTimersByTimeAsync(0);
+      return { ...it, worker: it.serviceWorker.controller };
+    };
+
+    it('keeps asking until the map is saved', async () => {
+      const { serviceWorker, worker } = await started();
+      expect(asked(worker)).toBe(1);
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS * 2);
+      expect(asked(worker)).toBe(3);
+      serviceWorker.emit('message', { data: { type: 'precache-progress' } });
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
+      expect(asked(worker)).toBe(4);
+      serviceWorker.emit('message', { data: { type: 'precache-done' } });
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS * 5);
+      expect(asked(worker)).toBe(4);
+    });
+
+    // A phone with no room left would otherwise download the same 60 MB over and over.
+    it('leaves a download that failed until there is a connection again', async () => {
+      const { serviceWorker, worker, network, stop } = await started();
+      serviceWorker.emit('message', { data: { type: 'precache-error' } });
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS * 5);
+      expect(asked(worker)).toBe(1);
+      network.emit('online');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked(worker)).toBe(2);
+      stop();
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS * 5);
+      expect(asked(worker)).toBe(2);
+      expect(network.count('online') + serviceWorker.count('message')).toBe(0);
+    });
+  });
+});
+
+describe('packStateAfter', () => {
+  it('says the map is saved only when the worker does', () => {
+    expect(packStateAfter('idle', { type: 'precache-progress', loaded: 9, total: 5 })).toBe('downloading');
+    expect(packStateAfter('downloading', { type: 'precache-done' })).toBe('ready');
+  });
+
+  it('stops saying it is being saved when that failed', () => {
+    expect(packStateAfter('downloading', { type: 'precache-error' })).toBe('idle');
+  });
+
+  it('takes an answer in the middle of a download for no news', () => {
+    expect(packStateAfter('unknown', { type: 'precache-idle' })).toBe('idle');
+    expect(packStateAfter('downloading', { type: 'precache-idle' })).toBe('downloading');
+    expect(packStateAfter('ready', { type: 'version' })).toBe('ready');
   });
 });
 
