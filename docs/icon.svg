@@ -1,0 +1,13 @@
+<!-- The app's icon: a map pin on a checked tablecloth, flat and in the colours of the Delta icon pack
+     (github.com/Delta-Icons/android). A square of 160 whose cloth goes on past its edges, for a launcher to cut.
+     The PNGs in static/icons are drawn from this: icon-maskable-512.png is viewBox="4.4 4.4 183.2 183.2", of which
+     Android shows the middle; apple-touch-icon.png is viewBox="16 16 160 160"; icon-192.png and icon-512.png are
+     that with corners of 38. A new drawing needs new addresses in manifest.webmanifest (the ?2 there): Chrome
+     gives an installed app a new icon only when its address changes. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="16 16 160 160">
+  <path fill="#fff" d="M0 0h192v192H0z"/>
+  <path fill="#ffb0ac" d="M0 0h48v192h-48zM80 0h32v192h-32zM144 0h48v192h-48zM0 0h192v48H0zM0 80h192v32H0zM0 144h192v48H0z"/>
+  <path fill="#ff837d" d="M0 0h48v48h-48zM80 0h32v48h-32zM144 0h48v48h-48zM0 80h48v32h-48zM80 80h32v32h-32zM144 80h48v32h-48zM0 144h48v48h-48zM80 144h32v48h-32zM144 144h48v48h-48z"/>
+  <path fill="#56595b" d="M64.82 101A36 36 0 1 1 127.18 101L99.46 149A4 4 0 0 1 92.54 149Z"/>
+  <circle cx="96" cy="83" r="15.84" fill="#fff"/>
+</svg>
