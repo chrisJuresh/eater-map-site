@@ -10,7 +10,6 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
-import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -43,8 +42,6 @@ import java.util.regex.Pattern;
 
 /** The site's own page in a window. What it asks for is answered from the phone where that is kept. */
 public final class Shell extends Activity {
-    /** To be started with this is to install the later version that is here. */
-    static final String INSTALL = "uk.chrisj.eater.INSTALL";
 
     private static final int WHERE = 0; // what may be asked for
     private static final int NOTICES = 1;
@@ -104,22 +101,11 @@ public final class Shell extends Activity {
         web.setWebChromeClient(new Chrome());
         web.setWebViewClient(new Client());
         if (saved == null || web.restoreState(saved) == null) web.loadUrl(Built.ORIGIN + "/");
-        if (saved == null) asked(getIntent());
     }
 
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        asked(intent);
-    }
-
-    private void asked(Intent intent) {
-        if (INSTALL.equals(intent.getAction())) install(false);
-    }
-
-    private void install(boolean fetch) {
-        app.install(fetch, question -> runOnUiThread(() -> {
-            if (!isDestroyed()) startActivity(question);
+    private void install() {
+        app.install(question -> runOnUiThread(() -> {
+            if (!isDestroyed() && app.shown()) startActivity(question);
         }), came -> runOnUiThread(() -> {
             if (!isDestroyed()) web.evaluateJavascript("dispatchEvent(new CustomEvent('eaterupdate', { detail: " + came + " }))", null);
         }));
@@ -367,24 +353,11 @@ public final class Shell extends Activity {
             return Built.VERSION;
         }
 
-        /** Whether a later version of the app installs itself. */
-        @JavascriptInterface
-        public boolean updates() {
-            return app.updates();
-        }
-
         /** Fetches the later version there is and installs it, now. `eaterupdate` says if that ended with this one still
          * here: true is that Android asks about it, and false that it did not work. */
         @JavascriptInterface
         public void update() {
-            install(true);
-        }
-
-        /** Android's own page, on which that is allowed. */
-        @JavascriptInterface
-        public void allow() {
-            runOnUiThread(() -> startActivity(
-                    new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))));
+            install();
         }
 
         @JavascriptInterface

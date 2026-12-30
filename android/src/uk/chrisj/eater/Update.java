@@ -21,7 +21,7 @@ import java.util.function.BooleanSupplier;
 
 /** A later version of this app, and putting it in the place of this one. */
 final class Update {
-    static final String FILE = "/eater-map.apk"; // `APK` in src/lib/offline/android.js
+    static final String FILE = "/eater-map-android.apk"; // `APK` in src/lib/offline/android.js
     private static final String SAID = "uk.chrisj.eater.INSTALLED";
     private static final int PATIENCE = 120; // seconds for Android to say what came of it
 
