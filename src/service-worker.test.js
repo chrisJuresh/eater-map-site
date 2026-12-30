@@ -104,3 +104,14 @@ it('counts what is saved already', async () => {
   download();
   await vi.waitFor(() => expect(said.at(-1)).toMatchObject({ type: 'precache-progress', loaded: 9, total: 20 }));
 });
+
+it('says which build a part of the map is of, so that nobody reads half of one and half of another', async () => {
+  await wake((path) => (path === '/offline.txt' ? new Response(LIST) : file(path)));
+  await download();
+  let answer;
+  const url = `${ORIGIN}/basemap/detail.pmtiles`;
+  heard.fetch({ request: { url, method: 'GET', headers: new Headers({ range: 'bytes=4-10' }) }, respondWith: (response) => (answer = response), waitUntil: () => {} });
+  const response = await answer;
+  expect([response.status, await response.text()]).toEqual([206, 'streets']);
+  expect(response.headers.get('etag')).toBe('"1-11"');
+});

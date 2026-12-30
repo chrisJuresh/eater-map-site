@@ -1,11 +1,12 @@
 <script>
   /** Search + offline/install chip, floating over the map. */
-  import { hasNewerApp, newerAppLink } from '$lib/offline/android.js';
+  import { allowAppUpdates, appUpdates, newerAppLink } from '$lib/offline/android.js';
 
   let { app, onGoToSearch, onInstall, onSelect } = $props();
 
   let topbarEl;
   let inputEl;
+  let updates = $state(appUpdates()); // which may be allowed by the time somebody is back
 
   /** Put the cursor in the field (the "/" key). */
   export function focus() {
@@ -66,6 +67,8 @@
     return () => observer.disconnect();
   });
 </script>
+
+<svelte:document onvisibilitychange={() => (updates = appUpdates())} />
 
 {#snippet arrow()}
   <svg class="offline-icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -162,7 +165,12 @@
         Install
       {/if}
     </button>
-  {:else if app.online && hasNewerApp()}
+  {:else if app.online && updates === 'allow'}
+    <button class="offline-button" type="button" onclick={() => allowAppUpdates()} title="Let this app update itself">
+      {@render arrow()}
+      Auto-update
+    </button>
+  {:else if app.online && updates === 'newer'}
     <a class="offline-button" href={newerAppLink(location)} title="There is a newer version of this app">
       {@render arrow()}
       Update

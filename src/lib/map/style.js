@@ -514,8 +514,9 @@ export function buildLocalStyle(dark = false) {
   };
 }
 
-/** Online: full global Protomaps (all cities, all labels, max zoom) via the API. */
-export function buildOnlineStyle(dark = false) {
+/** Online: full global Protomaps (all cities, all labels, max zoom) via the API, or `saved`
+ *  from this phone as far as it goes (savedTiles.js). */
+export function buildOnlineStyle(dark = false, saved = false) {
   return {
     version: 8,
     glyphs: assetUrl('/basemap/fonts/{fontstack}/{range}.pbf'),
@@ -523,7 +524,7 @@ export function buildOnlineStyle(dark = false) {
     sources: {
       world: {
         type: 'vector',
-        tiles: [ONLINE_TILE_URL],
+        tiles: [saved ? 'streets://{z}/{x}/{y}' : ONLINE_TILE_URL],
         maxzoom: 15,
         attribution: ATTRIBUTION
       },

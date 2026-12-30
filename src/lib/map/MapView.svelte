@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import maplibregl from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
-  import { Protocol } from 'pmtiles';
+  import { PMTiles, Protocol } from 'pmtiles';
   import {
     BOTTOM_CONTROLS,
     GB_FIT_BOUNDS,
@@ -24,21 +24,25 @@
     hasCoordinates
   } from '../constants.js';
   import { buildLocalStyle, buildOnlineStyle, LINE_QUERY_LAYERS, STATION_ICON, STATION_LAYER, stationIcon } from './style.js';
+  import { keepAhead } from './ahead.js';
   import { createHoverIntent } from './hoverIntent.js';
   import { MarkerRenderer } from './markers.js';
   import { railProtocol } from './railPacks.js';
+  import { coverage, streetProtocol } from './savedTiles.js';
   import { assetUrl } from '../assets.js';
   import { androidApp } from '../offline/android.js';
+  import { ARCHIVES } from '../offline/savedMap.js';
   import { mapSettled } from '../settled.js';
   import { loadStations, stationsNow, stationsWithin } from '../stations.js';
 
   /**
    * @type {{ app: import('../state.svelte.js').AppState,
    *          initialView?: {zoom:number,lat:number,lon:number} | null,
+   *          saved?: boolean, // whether the whole map is on this phone
    *          onViewChange?: (view: {zoom:number,lat:number,lon:number}) => void,
    *          onUserMove?: () => void }}
    */
-  let { app, initialView = null, onViewChange, onUserMove } = $props();
+  let { app, initialView = null, saved = false, onViewChange, onUserMove } = $props();
 
   const HOME_BOUNDS = [
     [LONDON_BOUNDS.minLon, LONDON_BOUNDS.minLat],
@@ -51,6 +55,7 @@
   let mapReady = $state(false);
   let stationsLoaded = $state(0); // bumps when /stations.json lands, to re-derive open popups
   let renderer;
+  let ahead; // loads tiles before they are needed
   let resizeObserver;
   let locationWatchId = null;
   let homeViewApplied = false;
@@ -67,7 +72,11 @@
 
   onMount(() => {
     const protocol = new Protocol();
+    // The same readers for both, which remember where in the file each tile is.
+    const archives = ARCHIVES.map((path) => new PMTiles(`${location.origin}${path}`));
+    for (const archive of archives) protocol.add(archive);
     maplibregl.addProtocol('pmtiles', protocol.tile);
+    maplibregl.addProtocol('streets', streetProtocol(archives));
     maplibregl.addProtocol('rail', railProtocol((name) => assetUrl(`${name}.bin`)));
 
     // Coarse pointers (thumbs) get a larger tap target + a more forgiving cycle
@@ -89,9 +98,12 @@
       homeViewApplied = true;
       mapWasInteractedWith = true;
     }
+    // Tiles are laid out off the page's thread, outside Safari on one worker unless told
+    // otherwise: with two, a screenful is ready sooner. Few cores have none to spare.
+    if (navigator.hardwareConcurrency >= 4) maplibregl.setWorkerCount(Math.max(2, maplibregl.getWorkerCount()));
     map = new maplibregl.Map({
       container: mapEl,
-      style: startOnline ? buildOnlineStyle(app.dark) : buildLocalStyle(app.dark),
+      style: startOnline ? buildOnlineStyle(app.dark, saved) : buildLocalStyle(app.dark),
       // Opens on the view it is going to show, or it would fetch tiles for another first.
       ...(initialView
         ? { center: [initialView.lon, initialView.lat], zoom: initialView.zoom }
@@ -103,9 +115,14 @@
       dragRotate: false,
       pitchWithRotate: false,
       renderWorldCopies: false,
+      maxTileCacheZoomLevels: navigator.deviceMemory < 4 ? 6 : 8, // room for what `ahead` loads
       validateStyle: import.meta.env.DEV // slow on a phone, and ours never vary (style.test.js checks them)
     });
     map.touchZoomRotate.disableRotation();
+    const covers = saved ? coverage(archives) : () => false;
+    ahead = keepAhead(map, {
+      saved: (source, ...tile) => (source === 'world' ? covers(...tile) : saved || source !== 'tube')
+    });
 
     renderer = new MarkerRenderer({
       map,
@@ -253,8 +270,10 @@
       stopLocationTracking();
       if (settleFrame) cancelAnimationFrame(settleFrame);
       renderer?.destroy();
+      ahead?.stop();
       map?.remove();
       maplibregl.removeProtocol('pmtiles');
+      maplibregl.removeProtocol('streets');
     };
   });
 
@@ -314,11 +333,11 @@
     styleMode = wantMode;
     styleDark = dark;
     if (sameMode) {
-      map.setStyle(wantOnline ? buildOnlineStyle(dark) : buildLocalStyle(dark));
+      map.setStyle(wantOnline ? buildOnlineStyle(dark, saved) : buildLocalStyle(dark));
     } else if (wantOnline) {
       map.setMaxBounds(null);
       map.setMinZoom(MIN_ZOOM_ONLINE);
-      map.setStyle(buildOnlineStyle(dark));
+      map.setStyle(buildOnlineStyle(dark, saved));
     } else {
       map.setStyle(buildLocalStyle(dark));
       map.setMaxBounds(OFFLINE_MAX_BOUNDS);
@@ -530,9 +549,20 @@
   // easeTo, not jumpTo, for the instant case: only the animated moves take an
   // `offset`, and a zero duration makes easeTo one of them. flyTo turns itself into a
   // jumpTo for anyone who asked for less motion, which left the dot under the sheet.
+  // A jump asks for its tiles on the very next frame: loaded ahead, they would come twice.
+  const lessMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   function glide(camera, instant = false) {
-    if (instant || window.matchMedia('(prefers-reduced-motion: reduce)').matches) map.easeTo({ ...camera, duration: 0 });
-    else map.flyTo(camera);
+    if (instant || lessMotion()) map.easeTo({ ...camera, duration: 0 });
+    else {
+      ahead?.expect(camera);
+      map.flyTo(camera);
+    }
+  }
+
+  function fit(bounds, options) {
+    if (!lessMotion()) ahead?.expect(map.cameraForBounds(bounds, options));
+    map.fitBounds(bounds, options);
   }
 
   export function flyToPlace(place) {
@@ -543,7 +573,7 @@
     if (Array.isArray(bbox) && bbox.length === 4) {
       const [south, north, west, east] = bbox.map(Number);
       if ([south, north, west, east].every(Number.isFinite)) {
-        map.fitBounds(
+        fit(
           [
             [west, south],
             [east, north]
@@ -557,7 +587,9 @@
         return;
       }
     }
-    map.flyTo({ center: [Number(place.lon), Number(place.lat)], zoom: 16 });
+    const camera = { center: [Number(place.lon), Number(place.lat)], zoom: 16 };
+    if (!lessMotion()) ahead?.expect(camera);
+    map.flyTo(camera);
   }
 
   export function isOnMap(restaurant) {
@@ -572,7 +604,7 @@
     homeViewApplied = true;
     const lons = points.map((r) => r.lon);
     const lats = points.map((r) => r.lat);
-    map.fitBounds(
+    fit(
       [
         [Math.min(...lons), Math.min(...lats)],
         [Math.max(...lons), Math.max(...lats)]
