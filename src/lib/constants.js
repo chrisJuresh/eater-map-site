@@ -7,7 +7,7 @@ export const MIN_ZOOM_ONLINE = 2;
 export const MIN_ZOOM_OFFLINE_FLOOR = 4;
 export const LOCATION_ZOOM = 14;
 export const SEARCH_ZOOM = 15;
-/** Zoom where coarse GB tiles hand off to the detailed restaurant-area tiles. */
+/** Zoom where coarse GB tiles hand off to the detailed tiles (London and restaurant areas). */
 export const BASEMAP_HANDOFF_ZOOM = 9;
 export const HOME_VIEW_PADDING = 32;
 export const HOME_MAX_ZOOM = 11;

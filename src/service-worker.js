@@ -6,7 +6,7 @@
 //                          any of it fails, so a broken build never replaces a
 //                          working one.
 //   eater-pack-<version>   the offline map — restaurant data, rail geometry, and
-//                          the basemap (PMTiles + fonts + sprites), ~85 MB.
+//                          the basemap (PMTiles + fonts + sprites), ~108 MB.
 //                          Downloaded in the background once a client asks.
 //
 // Splitting them is what lets a new deploy win: `install` no longer waits on ~85
@@ -145,7 +145,7 @@ async function fetchForCache(url) {
   return response;
 }
 
-// The pack is ~85 MB, nearly all of it a map that most builds do not touch: carry
+// The pack is ~108 MB, nearly all of it a map that most builds do not touch: carry
 // over what the last generation already has, so new opening hours cost a phone a few
 // MB and not the whole map again.
 async function carriedOver(url) {
@@ -192,6 +192,11 @@ async function installShell() {
 // ---- background pack ------------------------------------------------------------
 
 let packJob = null;
+
+// Chrome stops the whole worker once one event has taken 5 minutes, and the biggest file of
+// the pack, which would then start over, takes longer than that on a slow line. So each time
+// the page asks (`ASK_AGAIN_MS`, in $lib/offline/client.js) holds the worker for less.
+const HOLD_MS = 4 * 60_000;
 
 // Compared through `URL` on both sides: the basemap font directories contain
 // spaces, so a cached request's pathname is percent-encoded while the manifest
@@ -269,7 +274,7 @@ async function ensurePack() {
       try {
         const response = (await carriedOver(url)) ?? (await fetchForCache(url));
         // Stream a clone to Cache Storage while counting the other branch, so we
-        // never hold a whole 63 MB archive as one Blob just to report progress.
+        // never hold a whole 77 MB archive as one Blob just to report progress.
         const counted = response.clone();
         const stored = cache.put(url, response);
         await countBody(counted.body, (bytes) => {
@@ -364,7 +369,7 @@ sw.addEventListener('message', (event) => {
         const { ready } = await packState();
         await reply({ type: ready ? 'precache-done' : 'precache-idle', version });
         // Keeping the worker alive for the download is tied to a live client.
-        if (data.download !== false) await ensurePack();
+        if (data.download !== false) await Promise.race([ensurePack(), new Promise((resolve) => setTimeout(resolve, HOLD_MS))]);
       })()
     );
   }

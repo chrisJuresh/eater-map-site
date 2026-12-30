@@ -5,20 +5,24 @@
 // and fetch the Protomaps font/sprite assets). The shipped app never needs it.
 //
 // Produces:
-//   static/basemap/detail.pmtiles   high-detail tiles (z0-DETAIL_MAXZOOM) for the
-//                                    areas that actually have restaurants
+//   static/basemap/detail.pmtiles   high-detail tiles (z0-DETAIL_MAXZOOM) for
+//                                    Greater London, out to Grays, and wherever
+//                                    else there are restaurants
 //   static/basemap/gb.pmtiles       coarse Great Britain tiles (z0-GB_MAXZOOM)
-//   static/basemap/region.geojson   the extraction region (buffered restaurants)
+//   static/basemap/region.geojson   the extraction region (LONDON + buffered restaurants)
 //   static/basemap/sprites/*        MapLibre sprite sheet (self-hosted)
 //   static/basemap/fonts/*          Noto Sans glyph ranges (self-hosted, Latin)
 //
 // Offline the map uses coarse GB at low zooms + detailed tiles at high zooms
-// (only where restaurants are). Online the app switches to OpenFreeMap for
+// (London, and where restaurants are). Online the app switches to OpenFreeMap for
 // full global coverage. See src/routes/+page.svelte.
 //
-// Usage:  node data-pipeline/scripts/build-basemap.mjs
+// Usage:  node data-pipeline/scripts/build-basemap.mjs [--detail]
+//   --detail   only region.geojson and detail.pmtiles. Every phone downloads a changed
+//              file again, whole, so leave the others alone unless they need it.
+//
 // Env knobs:
-//   DETAIL_MAXZOOM (default 14)  detail/size of the restaurant-area tiles
+//   DETAIL_MAXZOOM (default 14)  detail/size of the detail tiles
 //   GB_MAXZOOM     (default 9)   detail/size of the country context tiles
 //   BUILD_DATE     (default: latest available YYYYMMDD on build.protomaps.com)
 
@@ -42,6 +46,14 @@ const GB_BBOX = '-5.55,50.08,1.40,55.97';
 // in the tiles, so they still render (overzoomed) when you zoom right in.
 const DETAIL_MAXZOOM = Number(process.env.DETAIL_MAXZOOM ?? 14);
 const GB_MAXZOOM = Number(process.env.GB_MAXZOOM ?? 9);
+
+// Greater London with a small margin, and the north bank of the Thames out to Grays:
+// streets here whether or not there is a restaurant near. Cut to the shape, not a
+// rectangle, which would add 7 MB of fields. All of the M25 would make the file 92 MB.
+const LONDON = [
+  [-0.52, 51.42], [-0.34, 51.32], [-0.17, 51.28], [0.18, 51.28], [0.24, 51.44], [0.42, 51.44],
+  [0.42, 51.55], [0.24, 51.65], [0.03, 51.7], [-0.2, 51.7], [-0.52, 51.64], [-0.52, 51.42]
+];
 
 // How far around each restaurant to keep high-detail tiles (degrees).
 const CELL = 0.02; // grid snap (~2 km) so nearby restaurants share coverage
@@ -94,8 +106,8 @@ async function latestBuildDate() {
   throw new Error('No recent Protomaps daily build found on build.protomaps.com');
 }
 
-// Build a MultiPolygon covering a buffer around every restaurant, so the detail
-// extract only keeps tiles where restaurants actually are.
+// Build a MultiPolygon of London and a buffer around every restaurant, so the detail
+// extract leaves out the rest of the country.
 function generateRegion() {
   const data = JSON.parse(readFileSync(RESTAURANTS, 'utf8'));
   const cells = new Set();
@@ -105,7 +117,7 @@ function generateRegion() {
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
     cells.add(`${Math.round(lat / CELL)},${Math.round(lon / CELL)}`);
   }
-  const polygons = [];
+  const polygons = [[LONDON]];
   for (const key of cells) {
     const [cy, cx] = key.split(',').map(Number);
     const clat = cy * CELL;
@@ -120,7 +132,7 @@ function generateRegion() {
   const dest = join(OUT, 'region.geojson');
   mkdirSync(OUT, { recursive: true });
   writeFileSync(dest, JSON.stringify(geojson));
-  console.log(`Region: ${cells.size} cells covering ${polygons.length} squares -> ${dest}`);
+  console.log(`Region: London and ${cells.size} squares around restaurants -> ${dest}`);
   return dest;
 }
 
@@ -165,6 +177,7 @@ async function main() {
   const source = `https://build.protomaps.com/${date}.pmtiles`;
   console.log(`Using Protomaps daily build: ${source}`);
   extractRegion(source, join(OUT, 'detail.pmtiles'), region, DETAIL_MAXZOOM);
+  if (process.argv.includes('--detail')) return;
   extractBbox(source, join(OUT, 'gb.pmtiles'), GB_BBOX, GB_MAXZOOM);
   await downloadAssets();
   console.log('\nBasemap build complete: static/basemap/');
