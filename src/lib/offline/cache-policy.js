@@ -14,8 +14,9 @@ export const META_KEY = '/__eater_versions__';
 // draws at once. Unversioned: a new build does not change them.
 export const TILE_CACHE = `${CACHE_PREFIX}tiles`;
 export const TILE_HOST = 'api.protomaps.com';
-/** Oldest go first past this many: some tens of MB. */
-export const TILE_CACHE_MAX = 400;
+/** Oldest go first past this many: under 100 MB. The map loads what is round the view too
+ *  (map/ahead.js). */
+export const TILE_CACHE_MAX = 1200;
 /** Older than this, a tile is still drawn, and fetched again for next time. */
 export const TILE_FRESH_MS = 24 * 60 * 60 * 1000;
 

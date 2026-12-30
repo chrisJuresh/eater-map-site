@@ -20,17 +20,22 @@
   // A new root is a new pane: the old one fades where it stood and the next fades
   // in at its own place, so nothing is ever seen to jump.
   const rootKey = $derived(popup ? `${popup.lng},${popup.lat}` : '');
+  // The popup is replaced on every frame of a move, its stations are not: what reads them
+  // from here is left alone while it rides.
+  const stations = $derived(popup?.stations);
+  const stationsKey = $derived(stations?.map((s) => `${s.name}:${s.lines.length}`).join(',') ?? '');
 
   let el = $state(null);
-  let nudge = $state({ x: 0, y: 0 });
+  const STILL = { x: 0, y: 0 };
+  let nudge = $state.raw(STILL);
+  // A transform can leave text between pixels, where it goes soft. Laying it out never did.
+  const onPixel = (v) => Math.round(v * devicePixelRatio) / devicePixelRatio;
   // Real size, remeasured only when the content (or the map's width) could have
   // changed it — panning re-places the popup every frame and reading the layout
   // there would force a reflow per frame.
   let measured = { key: '', width: 0, height: 0 };
   let fitted = ''; // the fit key this nudge was taken for
-  const sizeKey = $derived(
-    popup ? `${popup.w}|${popup.title ?? ''}|${popup.stations.map((s) => `${s.name}:${s.lines.length}`).join(',')}` : ''
-  );
+  const sizeKey = $derived(popup ? `${popup.w}|${popup.title ?? ''}|${stationsKey}` : '');
   // Everything the nudge depends on EXCEPT the anchor's position: while the pane
   // rides the map (see replacePopups), only x/y change, and the fit it was given
   // is the one it keeps.
@@ -46,7 +51,7 @@
   $effect(() => {
     const p = popup;
     if (docked || !p || !el || !p.inBand) {
-      nudge = { x: 0, y: 0 };
+      nudge = STILL;
       fitted = '';
       return;
     }
@@ -90,7 +95,7 @@
 
   $effect(() => {
     if (!row) return;
-    popup?.stations; // they can change under the same root
+    stations; // they can change under the same root
     look();
     const observer = new ResizeObserver(look);
     observer.observe(row);
@@ -110,8 +115,8 @@
   }
 </script>
 
-{#snippet stationList(stations)}
-  {#each stations as station}
+{#snippet stationList(list)}
+  {#each list as station}
     <div class="station">
       <span class="station-head">
         <span class="station-name">{station.name}</span>
@@ -149,16 +154,16 @@
         style={`--before: ${Math.min(STRIP_FADE, along.before)}px; --arrow: ${STRIP_ARROW * Math.min(1, along.after / STRIP_FADE)}px;`}
       >
         <StationGlyph size={15} />
-        {@render stationList(popup.stations)}
+        {@render stationList(stations)}
       </div>
       <button class="more" class:gone={along.after <= 1} type="button" aria-label="More stations" onclick={showMore}>
         <svg viewBox="0 0 8 14" width="8" height="14" aria-hidden="true">
           <path d="M1.5 1.5L7 7l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
-      {#if popup.stations.length > 1}
+      {#if stations.length > 1}
         <div class="dots" aria-hidden="true">
-          {#each popup.stations as _, i}
+          {#each stations as _, i}
             <i class:here={i === along.station}></i>
           {/each}
         </div>
@@ -172,7 +177,7 @@
       data-root={rootKey}
       transition:fade|global={{ duration: POPUP_FADE_MS }}
       bind:this={el}
-      style={`${popup.flipX ? `right: ${popup.w - popup.x}px;` : `left: ${popup.x}px;`} ${popup.flipY ? `bottom: ${popup.h - popup.y}px;` : `top: ${popup.y}px;`} transform: translate(${(popup.flipX ? -gapX : gapX) + nudge.x}px, ${(popup.flipY ? -POPUP_GAP : POPUP_GAP) + nudge.y}px);`}
+      style={`transform: translate(${onPixel(popup.x + (popup.flipX ? -gapX : gapX) + nudge.x)}px, ${onPixel(popup.y + (popup.flipY ? -POPUP_GAP : POPUP_GAP) + nudge.y)}px) translate(${popup.flipX ? '-100%' : '0px'}, ${popup.flipY ? '-100%' : '0px'});`}
       aria-hidden="true"
     >
       {#if popup.title}
@@ -184,7 +189,7 @@
           <span class="root-name">{popup.title}</span>
         </span>
       {/if}
-      {@render stationList(popup.stations)}
+      {@render stationList(stations)}
     </div>
   {/key}
 {/if}
@@ -192,6 +197,9 @@
 <style>
   .lines-popup {
     position: absolute;
+    /* Moved by its transform alone, so that riding the map lays nothing out again. */
+    left: 0;
+    top: 0;
     /* Map furniture, not chrome: one step above the markers it hangs off and
        below every control on the map (attribution 8, the corner controls 9, the
        top bar 10, the search results 12, the details sheet 30). The pane is

@@ -1,7 +1,8 @@
 <script>
   import { tick } from 'svelte';
-  import { CENTRAL_LONDON, DESCRIPTION_VISIBLE_LINES, IN_VIEW_LIST_LIMIT, hasCoordinates } from '../constants.js';
-  import { closedRank, distanceMeters, priceTier } from '../data.js';
+  import { DESCRIPTION_VISIBLE_LINES, IN_VIEW_LIST_LIMIT } from '../constants.js';
+  import { priceTier } from '../data.js';
+  import { orderInView } from '../inViewOrder.js';
   import { buildShareUrl, getCitymapperUrl, getGoogleMapsUrl } from '../links.js';
   import { holidayCaveat, statusText, weekHours } from '../opening.js';
   import JourneyTime from './JourneyTime.svelte';
@@ -28,20 +29,17 @@
   const citymapperUrl = $derived(selected ? getCitymapperUrl(selected, app.userLocation, app.isAndroid) : '');
 
   // ---- In-view list ------------------------------------------------------------
-  // Order: places within the travel time asked for, if one is; open places before closed ones; then $$ first, then $, $$$, $$$$, then the unpriced rest — each group by
-  // distance from central London (Charing Cross).
-  const PRICE_RANK = { $$: 0, $: 1, $$$: 2, $$$$: 3 };
-  const priceRank = (r) => (r.priceRange in PRICE_RANK ? PRICE_RANK[r.priceRange] : 4);
-  const inViewSorted = $derived.by(() => {
-    const items = app.inView.filter((r) => hasCoordinates(r));
-    return [...items].sort((a, b) => {
-      const rank = app.isFar(a) - app.isFar(b) || closedRank(app.statuses.get(a)) - closedRank(app.statuses.get(b)) || priceRank(a) - priceRank(b);
-      if (rank) return rank;
-      const distance = distanceMeters(CENTRAL_LONDON, a) - distanceMeters(CENTRAL_LONDON, b);
-      if (distance) return distance;
-      return (a.name || '').localeCompare(b.name || '');
-    });
+  // Ordered by inViewOrder.js. A phone never shows the list, so nothing there reads it,
+  // and none of this is worked out.
+  // MapView publishes what is in view in the frame the map settles. Sorting it and putting
+  // the rows on the page waits until that frame has been drawn.
+  let settled = $state.raw([]);
+  $effect(() => {
+    const next = app.inView;
+    const timer = setTimeout(() => (settled = next));
+    return () => clearTimeout(timer);
   });
+  const inViewSorted = $derived(orderInView(settled, (r) => app.isFar(r), app.statuses));
   const listItems = $derived(inViewSorted.slice(0, IN_VIEW_LIST_LIMIT));
   const narrowed = $derived(Boolean(app.searchText) || app.eater38);
   const listOverflow = $derived(Math.max(0, inViewSorted.length - IN_VIEW_LIST_LIMIT));
@@ -179,6 +177,9 @@
   // at its top, and closing it returns to the row the list was left at.
   let listScroll = 0;
   let previous = null;
+  // Rows of the list out of sight are not laid out. A list just made has no true heights to
+  // go by, so to go back to where it was scrolled it is laid out whole, that once.
+  let lazy = $state(true);
   $effect.pre(() => {
     const now = app.selected;
     if (now === previous) return;
@@ -193,10 +194,13 @@
     clearTimeout(leaveTimer);
     leaving = !now && app.mobileLayout ? before : null;
     if (leaving) leaveTimer = setTimeout(() => (leaving = null), LEAVE_MS);
+    if (!now && !app.mobileLayout && listScroll) lazy = false;
     tick().then(() => {
       if (!panel) return;
       // The phone's sheet slides away as it was; the next restaurant starts at its top.
       if (now || !app.mobileLayout) panel.scrollTop = now ? 0 : listScroll;
+      // Two frames on, the rows have been laid out and their heights are remembered.
+      if (!lazy) requestAnimationFrame(() => requestAnimationFrame(() => (lazy = true)));
       if (!held) return;
       const next = now ? panel.querySelector('.display-name') : before && panel.querySelector(`[data-id="${CSS.escape(before.id)}"]`);
       next?.focus({ preventScroll: true });
@@ -694,7 +698,9 @@
         </button>
       {/if}
     </div>
-  {:else}
+  {:else if !app.mobileLayout}
+    <!-- Not on a phone: the panel is only on screen there with a restaurant in it, and this
+         was being redone under it on every move of the map. -->
     <div class="list-panel">
       <header>
         <p class="eyebrow">Eater Maps</p>
@@ -707,20 +713,23 @@
         {/if}
       </header>
       {#if listItems.length}
-        <ul class="in-view">
+        <ul class="in-view" class:lazy>
           {#each listItems as restaurant (restaurant.id)}
+            {@const rowStatus = app.statuses.get(restaurant)}
+            {@const faded = rowStatus?.faded}
+            {@const tier = priceTier(restaurant)}
             <li>
-              <button type="button" data-id={restaurant.id} class:closed={app.statuses.get(restaurant)?.faded} onclick={() => onSelectFromList(restaurant)}>
-                {#if app.statuses.get(restaurant)?.faded}<StatusIcon status={app.statuses.get(restaurant)} />{/if}
+              <button type="button" data-id={restaurant.id} class:closed={faded} onclick={() => onSelectFromList(restaurant)}>
+                {#if faded}<StatusIcon status={rowStatus} />{/if}
                 <span class="row-main">
                   <strong>{restaurant.name}</strong>
-                  <span class="row-address">{#if app.statuses.get(restaurant)?.faded}{`${statusText(app.statuses.get(restaurant)).lead} · `}{/if}{restaurant.address}</span>
+                  <span class="row-address">{#if faded}{`${statusText(rowStatus).lead} · `}{/if}{restaurant.address}</span>
                 </span>
                 {#if restaurant.google?.rating}
                   <span class="row-side"><span class="star">★</span> {restaurant.google.rating.toFixed(1)}</span>
                 {/if}
-                {#if priceTier(restaurant)}
-                  <span class="row-side price">{priceTier(restaurant)}</span>
+                {#if tier}
+                  <span class="row-side price">{tier}</span>
                 {/if}
                 <svg class="row-chevron" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
                   <path d="M9 4.5l7.5 7.5L9 19.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
@@ -1276,13 +1285,24 @@
     padding: 0;
   }
 
-  /* The highlight reaches past the text on both sides; the hairline does not. */
+  /* The highlight reaches past the text on both sides; the hairline does not. The row is
+     what reaches, since content-visibility clips to it. */
+  .in-view li {
+    margin: 0 -10px;
+    contain-intrinsic-block-size: auto 60px;
+  }
+
+  /* The list is remade as the map settles: only the rows in sight are laid out and painted. */
+  .in-view.lazy li {
+    content-visibility: auto;
+  }
+
   .in-view button {
     display: flex;
     align-items: center;
     gap: 10px;
-    width: calc(100% + 20px);
-    margin: 0 -10px;
+    width: 100%;
+    margin: 0;
     padding: 11px 10px;
     border: 0;
     border-radius: 10px;

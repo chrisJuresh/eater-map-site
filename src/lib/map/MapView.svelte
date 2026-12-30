@@ -24,6 +24,7 @@
     hasCoordinates
   } from '../constants.js';
   import { buildLocalStyle, buildOnlineStyle, LINE_QUERY_LAYERS, STATION_ICON, STATION_LAYER, stationIcon } from './style.js';
+  import { keepAhead } from './ahead.js';
   import { createHoverIntent } from './hoverIntent.js';
   import { MarkerRenderer } from './markers.js';
   import { railProtocol } from './railPacks.js';
@@ -51,6 +52,7 @@
   let mapReady = $state(false);
   let stationsLoaded = $state(0); // bumps when /stations.json lands, to re-derive open popups
   let renderer;
+  let ahead; // loads tiles before they are needed
   let resizeObserver;
   let locationWatchId = null;
   let homeViewApplied = false;
@@ -89,6 +91,9 @@
       homeViewApplied = true;
       mapWasInteractedWith = true;
     }
+    // Tiles are laid out off the page's thread, on one worker unless told otherwise: with
+    // two, a screenful is ready sooner. Phones with few cores have none to spare.
+    if (navigator.hardwareConcurrency >= 4) maplibregl.setWorkerCount(2);
     map = new maplibregl.Map({
       container: mapEl,
       style: startOnline ? buildOnlineStyle(app.dark) : buildLocalStyle(app.dark),
@@ -103,9 +108,11 @@
       dragRotate: false,
       pitchWithRotate: false,
       renderWorldCopies: false,
+      maxTileCacheZoomLevels: navigator.deviceMemory < 4 ? 6 : 10, // room for what `ahead` loads
       validateStyle: import.meta.env.DEV // slow on a phone, and ours never vary (style.test.js checks them)
     });
     map.touchZoomRotate.disableRotation();
+    ahead = keepAhead(map);
 
     renderer = new MarkerRenderer({
       map,
@@ -253,6 +260,7 @@
       stopLocationTracking();
       if (settleFrame) cancelAnimationFrame(settleFrame);
       renderer?.destroy();
+      ahead?.stop();
       map?.remove();
       maplibregl.removeProtocol('pmtiles');
     };
@@ -531,8 +539,14 @@
   // `offset`, and a zero duration makes easeTo one of them. flyTo turns itself into a
   // jumpTo for anyone who asked for less motion, which left the dot under the sheet.
   function glide(camera, instant = false) {
+    ahead?.expect(camera);
     if (instant || window.matchMedia('(prefers-reduced-motion: reduce)').matches) map.easeTo({ ...camera, duration: 0 });
     else map.flyTo(camera);
+  }
+
+  function fit(bounds, options) {
+    ahead?.expect(map.cameraForBounds(bounds, options));
+    map.fitBounds(bounds, options);
   }
 
   export function flyToPlace(place) {
@@ -543,7 +557,7 @@
     if (Array.isArray(bbox) && bbox.length === 4) {
       const [south, north, west, east] = bbox.map(Number);
       if ([south, north, west, east].every(Number.isFinite)) {
-        map.fitBounds(
+        fit(
           [
             [west, south],
             [east, north]
@@ -557,7 +571,9 @@
         return;
       }
     }
-    map.flyTo({ center: [Number(place.lon), Number(place.lat)], zoom: 16 });
+    const camera = { center: [Number(place.lon), Number(place.lat)], zoom: 16 };
+    ahead?.expect(camera);
+    map.flyTo(camera);
   }
 
   export function isOnMap(restaurant) {
@@ -572,7 +588,7 @@
     homeViewApplied = true;
     const lons = points.map((r) => r.lon);
     const lats = points.map((r) => r.lat);
-    map.fitBounds(
+    fit(
       [
         [Math.min(...lons), Math.min(...lats)],
         [Math.max(...lons), Math.max(...lats)]
