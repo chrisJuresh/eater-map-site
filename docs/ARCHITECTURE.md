@@ -125,7 +125,12 @@ src/
 - **Nothing snaps**: anything about a dot that differs from rest (pushed aside by a
   fan, grown by selection) lives in `MarkerRenderer.motion` and
   springs to its target. Change the target and let it travel; do not write a
-  position straight to the screen.
+  position straight to the screen. The first dots fade in (`arrived`), once.
+- **A pan only shifts the dots.** They are sent to the graphics card a little beyond the
+  screen (`LOAD_MARGIN`), and drawn again somewhere else until the map has gone that far
+  (`arrange`). A pinch sends them again on every frame, from pictures drawn beforehand
+  while nothing moved (`warm`). So anything new about a dot at rest has to be in what
+  `load` reads and in the inputs `arrange` compares, or a pan will show the old one.
 - **The dots are in the map's own canvas**, as a MapLibre custom layer on top of the
   style. They were on a second canvas above it, drawn in the same frame, but a phone
   may show two canvases' frames at different moments, so the dots swam against the

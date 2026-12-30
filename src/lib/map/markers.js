@@ -23,6 +23,12 @@
 // Nothing here snaps. A dot's size follows the zoom continuously, and anything
 // that differs from its resting state (pushed aside by a fan, grown by selection) is
 // an entry in `motion` that eases towards its target.
+//
+// All of this runs on every frame of a pan or a pinch, for thousands of dots, on a phone.
+// So what holds for a while is kept in columns (`Dots`), where dots are is worked out
+// with plain arithmetic (`flatCamera`), dots that look alike share one answer (`kinds`),
+// a pan only shifts what is already on the graphics card (`arrange`), and the sizes a
+// pinch goes through are drawn beforehand (`warm`).
 
 import {
   CHECK_LAYER_OPACITY,
@@ -62,8 +68,8 @@ import {
   markerRadius
 } from '../constants.js';
 import { closedRank, inEater38 } from '../data.js';
-import { fanExtent, layoutFan, stackOffset } from './fan.js';
-import { GlPainter } from './glPainter.js';
+import { TILE_SIZE, fanExtent, layoutFan, stackOffset, stackScale, worldOf, worldX, worldY } from './fan.js';
+import { GlPainter, createSprite } from './glPainter.js';
 import { nameBox, placeNames } from './names.js';
 
 function markerPriority(restaurant) {
@@ -95,7 +101,17 @@ const LOOKS = {
   gone: { scale: GONE_SCALE, fan: FAN_GONE_SCALE, opacity: CLOSED_LAYER_OPACITY, wash: 0 }
 };
 
+const LOOK_NAMES = Object.keys(LOOKS);
+
+/** The layers of dots at rest, bottom to top. The first three share a group. */
+const LAYERS = ['far', 'gone', 'closed', 'check', 'regular', 'listed'];
+const LISTED = LAYERS.indexOf('listed');
+const LAYER_OF_LOOK = { open: 'regular', check: 'check', late: 'check', closed: 'closed', paused: 'closed', gone: 'gone' };
+
 const restRadius = (look, radius) => (look === 'gone' ? Math.max(GONE_MIN_RADIUS, radius * GONE_SCALE) : radius * LOOKS[look].scale);
+
+/** …and how big it is for how far off it is (see `nearnessOf`). */
+const atNearness = (radius, nearness) => lerp(Math.min(radius, Math.max(FAR_MIN_RADIUS, radius * FAR_SCALE)), radius, nearness);
 
 // Hit tolerance (px) added to a marker's radius. Coarse pointers (thumbs) get a
 // much larger target than a mouse cursor.
@@ -218,6 +234,150 @@ function accuracyRadius({ accuracy, lat }, z) {
   return accuracy ? clamp(accuracy / metersPerPixel(lat, z), 10, 90) : 0;
 }
 
+const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+
+/** Two places a good way apart, to see from the map how it projects. */
+const HERE = [-0.1, 51.5];
+const THERE = [4.9, 47];
+const HERE_AT = { x: worldX(HERE[0]), y: worldY(HERE[1]) };
+const THERE_AT = { x: worldX(THERE[0]), y: worldY(THERE[1]) };
+
+/** The map's camera as a scale and a shift, which put any spot in the world (0–1) on
+ *  screen: `map.project` for the price of two of them. Null if the map is turned or
+ *  tilted, when it is not that simple. */
+export function flatCamera(map) {
+  const scale = TILE_SIZE * 2 ** map.getZoom();
+  const here = map.project(HERE);
+  const there = map.project(THERE);
+  const dx = (THERE_AT.x - HERE_AT.x) * scale;
+  const dy = (THERE_AT.y - HERE_AT.y) * scale;
+  const out = Math.hypot(there.x - here.x - dx, there.y - here.y - dy);
+  if (!(out <= Math.hypot(dx, dy) * 1e-9)) return null;
+  return { scale, x: here.x - HERE_AT.x * scale, y: here.y - HERE_AT.y * scale };
+}
+
+/**
+ * A list of restaurants as columns of plain numbers, in the list's order: where each is in
+ * the world and on screen, and which `kind` of dot it has. There are thousands of
+ * restaurants but only a dozen or so kinds: all that a dot at rest can look like at any
+ * one zoom.
+ */
+class Dots {
+  constructor(restaurants) {
+    const { length } = restaurants;
+    this.restaurants = restaurants;
+    this.length = length;
+    this.world = worldOf(restaurants);
+    this.offsetX = Float64Array.from(restaurants, (r) => r.offsetX || 0);
+    this.offsetY = Float64Array.from(restaurants, (r) => r.offsetY || 0);
+    /** Where each is on screen, before any fan moves it. */
+    this.x = new Float64Array(length);
+    this.y = new Float64Array(length);
+    this.zoom = NaN;
+    /** The camera they were last placed by. */
+    this.camera = null;
+    /** North to south, as they are drawn. */
+    this.order = Int32Array.from(restaurants.keys()).sort((a, b) => this.world.y[a] - this.world.y[b] || a - b);
+    this.sorted = false;
+    /** 1 for the ones in a fan or selected, which are drawn on their own; 2 if in sight. */
+    this.raised = new Uint8Array(length);
+    this.kinds = [];
+    this.kindOf = new Uint16Array(length);
+    this.faded = new Uint8Array(length);
+    this.minutes = null;
+  }
+
+  /** Put them on screen as `map` is now. */
+  place(map) {
+    const { restaurants, world, offsetX, offsetY, x, y } = this;
+    const zoom = map.getZoom();
+    const camera = flatCamera(map);
+    const last = this.camera;
+    if (camera && last && camera.scale === last.scale && camera.x === last.x && camera.y === last.y) return;
+    // Panning keeps them in order. Zooming does not quite: the offset of those at one
+    // address does not grow with the map.
+    if (!camera || !last || zoom !== this.zoom) this.sorted = false;
+    this.camera = camera;
+    this.zoom = zoom;
+    const spread = stackScale(zoom);
+    if (camera) {
+      const { scale, x: shiftX, y: shiftY } = camera;
+      for (let i = 0; i < this.length; i++) {
+        x[i] = world.x[i] * scale + shiftX + offsetX[i] * spread;
+        y[i] = world.y[i] * scale + shiftY + offsetY[i] * spread;
+      }
+      return;
+    }
+    for (let i = 0; i < this.length; i++) {
+      const point = map.project([restaurants[i].lon, restaurants[i].lat]);
+      x[i] = point.x + offsetX[i] * spread;
+      y[i] = point.y + offsetY[i] * spread;
+    }
+  }
+
+  /** Bring `order` up to date. It is nearly right already, so each has only a step or two
+   *  to go. Level ones stay in the list's order. */
+  sort() {
+    if (this.sorted) return;
+    this.sorted = true;
+    const { order, y } = this;
+    for (let k = 1; k < order.length; k++) {
+      const i = order[k];
+      let j = k - 1;
+      for (; j >= 0; j--) {
+        const other = order[j];
+        if (y[other] < y[i] || (y[other] === y[i] && other < i)) break;
+        order[j + 1] = other;
+      }
+      order[j + 1] = i;
+    }
+  }
+
+  /** Work out the kind of each, if that can have changed. */
+  classify(statuses, anyTime) {
+    if (this.kinds.length && this.statuses === statuses && this.anyTime === anyTime) return;
+    this.statuses = statuses;
+    this.anyTime = anyTime;
+    this.kinds = [];
+    const found = new Map();
+    this.restaurants.forEach((restaurant, i) => {
+      const status = statuses?.get(restaurant) ?? OPEN;
+      const look = lookOf(status, restaurant, anyTime);
+      const listed = inEater38(restaurant);
+      const key = listed ? `${look} ${restaurant.priceRange}` : look;
+      let index = found.get(key);
+      if (index === undefined) {
+        index = this.kinds.length;
+        found.set(key, index);
+        const layer = LAYERS.indexOf(restLayer(look, listed, 1));
+        // The sprites are for the zoom now: within the travel time asked for, and further off.
+        this.kinds.push({ look, listed, priceRange: restaurant.priceRange, layer, sprite: null, farSprite: null, opacity: 1 });
+      }
+      this.kindOf[i] = index;
+      this.faded[i] = status.faded ? 1 : 0;
+    });
+    this.kindsKey = [...found.keys()].sort().join();
+  }
+
+  /** How many minutes away each is. */
+  time(journeys) {
+    if (this.minutes && this.journeys === journeys) return;
+    this.journeys = journeys;
+    this.minutes = Float64Array.from(this.restaurants, (r) => journeys?.get(r)?.minutes ?? Infinity);
+  }
+
+  indexOf(id) {
+    this.indices ??= new Map(this.restaurants.map((r, i) => [r.id, i]));
+    return this.indices.get(id);
+  }
+}
+
+/** Which layer a dot at rest belongs on. */
+function restLayer(look, listed, nearness) {
+  if (nearness < 0.5) return 'far';
+  return listed ? 'listed' : LAYER_OF_LOOK[look];
+}
+
 const boxAround = ({ x, y }, reach) => ({ left: x - reach, right: x + reach, top: y - reach, bottom: y + reach });
 
 /** The layer's own inks. In dark the ring is the map's ground rather than white: it
@@ -291,8 +451,39 @@ export function clusterRaised(markers, reach = RAISED_REACH) {
   return clusters;
 }
 
+/** By where it is drawn, and in the list's order where level. */
+const northFirst = (a, b) => a.y - b.y || a.index - b.index;
+
+/** Dots are drawn at so many sizes to the pixel: fine enough that a growing dot looks
+ *  continuous, coarse enough that they are nearly always there already. */
+const STEPS = 5;
+
+const hasBadge = (kind) => kind === 'paused' || kind === 'check' || kind === 'late';
+
+/** How wide a dot's picture is: just enough margin for the ring and shadow. Zoomed out
+ *  there are well over a thousand of these per frame, and blank margin costs as much as ink. */
+function spriteSize(kind, radius, look = markerLook(radius)) {
+  const badge = hasBadge(kind) ? radius * BADGE_SCALE : 0;
+  return Math.max(radius + look.stroke / 2 + look.shadowBlur + look.shadowY + 1, radius * 0.7 + badge + 1) * 2;
+}
+
 /** Minutes: where the edge waits while no time is asked for. */
 const EVERYWHERE = Infinity;
+
+/** How far off screen dots are loaded (px), and so how far a pan goes before it has to
+ *  load them again. */
+const LOAD_MARGIN = 400;
+
+/** The most pictures to keep of dots of one price, or of none. A long session needs only
+ *  some hundreds. */
+const SPRITES_MAX = 1500;
+/** Of an idle moment, how much to leave free (ms); and how long to draw for where the
+ *  browser does not say when it is idle. */
+const WARM_SPARE = 3;
+const WARM_SLICE = 6;
+const WARM_AT_ONCE = 4;
+
+const NO_SIDES = new Map();
 
 const RESTING = { x: 0, y: 0, open: 0, active: 0 };
 
@@ -311,7 +502,18 @@ export class MarkerRenderer {
     this.host = host;
     this.read = read;
     this.onVisibleCount = onVisibleCount;
-    this.spriteCache = new Map();
+    /** Pictures of dots and names, for one theme and screen (see `sheet`). */
+    this.sheetNow = null;
+    /** The columns of the restaurants on the map (see `dots`). */
+    this.dotsNow = null;
+    /** Columns to sort the dots into for the painter, used again and again (see `load`). */
+    this.picked = null;
+    this.seen = null;
+    /** The dots as the painter has them: where the camera was, and which are in which group. */
+    this.loaded = null;
+    /** What is being drawn ahead (see `warm`). */
+    this.warming = null;
+    /** The restaurants on screen. A new array whenever they change. */
     this.lastVisible = [];
     /** The open fan: { anchor, members }, or null. */
     this.fan = null;
@@ -321,18 +523,26 @@ export class MarkerRenderer {
     this.motion = new Map();
     /** How far the Eater 38 have grown to the size they are on their own, 0 to 1. */
     this.grown = 0;
+    /** How far the first dots have faded in, 0 to 1. Only ever done once. */
+    this.arrived = 0;
     /** id → { side, alpha } of every name that is showing, coming or going. */
     this.names = new Map();
     this.nameSizes = new Map();
+    /** The last answer of `nameSides`, what from, and whether every name had come to rest. */
+    this.sides = null;
+    this.sidesInputs = [];
+    this.namesStill = false;
     /** Minutes away the edge of the travel time is now; at EVERYWHERE there is none. */
     this.edge = EVERYWHERE;
     /** …and where it is going: on its way to EVERYWHERE, just past the furthest dot in sight. */
     this.edgeGoal = EVERYWHERE;
     this.lastTick = 0;
+    this.calm = null; // whether the device asks for less motion
     this.painter = null;
     /** What `paint` puts on the map, worked out by `prepare`, and what from. */
     this.scene = null;
     this.sceneInputs = [];
+    this.sceneAt = [];
     /** The app's state for the length of a frame (see `view`). */
     this.frameView = null;
   }
@@ -340,6 +550,17 @@ export class MarkerRenderer {
   /** The app's state. Read once a frame rather than once a dot: there are thousands. */
   get view() {
     return this.frameView ?? this.read();
+  }
+
+  /** Do something with the app's state read just once. */
+  withView(run) {
+    if (this.frameView) return run();
+    this.frameView = this.read();
+    try {
+      return run();
+    } finally {
+      this.frameView = null;
+    }
   }
 
   get inks() {
@@ -360,7 +581,11 @@ export class MarkerRenderer {
       id: LAYER_ID,
       type: 'custom',
       // Also runs after a lost context, when everything made in the old one is gone.
-      onAdd: (_, gl) => (this.painter = new GlPainter(gl)),
+      onAdd: (_, gl) => {
+        // Here and not in `onRemove`, which MapLibre skips when the whole style goes.
+        this.painter?.destroy();
+        this.painter = new GlPainter(gl);
+      },
       prerender: () => this.prepare(),
       render: () => this.paint()
     });
@@ -373,6 +598,7 @@ export class MarkerRenderer {
   }
 
   destroy() {
+    this.stopWarming();
     this.fan = null;
     this.painter = null;
     this.map = null;
@@ -472,7 +698,8 @@ export class MarkerRenderer {
     for (const id of targets.keys()) {
       if (!this.motion.has(id)) this.motion.set(id, { ...RESTING, vx: 0, vy: 0 });
     }
-    const instant = globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    this.calm ??= globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const instant = this.calm?.matches;
     const fade = instant ? 1 : 1 - Math.exp(-FAN_FADE_RATE * seconds);
     const { speed, damping } = FAN_SPRING;
     let moving = false;
@@ -480,6 +707,11 @@ export class MarkerRenderer {
     this.grown += (grown - this.grown) * fade;
     if (Math.abs(grown - this.grown) < 0.01) this.grown = grown;
     else moving = true;
+    if (this.arrived < 1 && this.view.restaurants.length) {
+      this.arrived += (1 - this.arrived) * fade;
+      if (this.arrived > 0.99) this.arrived = 1;
+      else moving = true;
+    }
     if (this.stepNames(fade)) moving = true;
     if (this.stepEdge(seconds, instant)) moving = true;
     for (const [id, dot] of this.motion) {
@@ -517,6 +749,10 @@ export class MarkerRenderer {
    *  that changes sides fades out on the old side first. */
   stepNames(fade) {
     const sides = this.nameSides();
+    if (!sides.size && !this.names.size) {
+      this.namesStill = true;
+      return false;
+    }
     for (const id of sides.keys()) if (!this.names.has(id)) this.names.set(id, { side: sides.get(id), alpha: 0 });
     let moving = false;
     for (const [id, name] of this.names) {
@@ -534,6 +770,7 @@ export class MarkerRenderer {
         moving = true;
       } else this.names.delete(id);
     }
+    this.namesStill = !moving;
     return moving;
   }
 
@@ -541,19 +778,29 @@ export class MarkerRenderer {
    *  those of the places that are open. A dot in a fan has none: they are too close. Nor
    *  does one too far off, which is only a speck. */
   nameSides() {
-    const { restaurants, selected, eater38 } = this.view;
-    if (!eater38) return new Map();
+    const { restaurants, selected, eater38, statuses, anyTime, within, journeys } = this.view;
+    if (!eater38) {
+      this.sides = null;
+      return NO_SIDES;
+    }
+    // Panning changes nothing, unless the map is turned or tilted, and a name at rest is
+    // where this put it.
+    const flat = this.dots().camera;
+    const inputs = [restaurants, selected, statuses, anyTime, within, journeys, this.fan, this.map.getZoom()];
+    if (flat && this.sides && this.namesStill && same(inputs, this.sidesInputs)) return this.sides;
     const fanned = new Set(this.fan?.members.map((m) => m.restaurant.id));
     const rank = (r) => (r === selected ? -1 : closedRank(this.statusOf(r)));
-    const dots = [...restaurants]
-      .sort((a, b) => rank(a) - rank(b) || String(a.id).localeCompare(String(b.id)))
-      .map((restaurant) => ({
+    const dots = this.placeMarkers()
+      .sort(({ restaurant: a }, { restaurant: b }) => rank(a) - rank(b) || String(a.id).localeCompare(String(b.id)))
+      .map(({ restaurant, home }) => ({
         id: restaurant.id,
-        ...this.homePx(restaurant),
+        ...home,
         radius: this.nameReach(restaurant),
         ...(inEater38(restaurant) && !fanned.has(restaurant.id) && (restaurant === selected || !this.isFar(restaurant)) ? this.nameSize(restaurant) : {})
       }));
-    return placeNames(dots, new Map([...this.names].map(([id, { side }]) => [id, side])));
+    this.sidesInputs = flat ? inputs : [];
+    this.sides = placeNames(dots, new Map([...this.names].map(([id, { side }]) => [id, side])));
+    return this.sides;
   }
 
   /** How far a name starts from the middle of its dot. */
@@ -579,7 +826,7 @@ export class MarkerRenderer {
   /** The names as they are now, for the painter. On whole pixels once the map is still,
    *  or the letters go soft. */
   nameItems(markers, still) {
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const { dpr } = this.sheet;
     const snap = (value) => (still ? Math.round(value * dpr) / dpr : value);
     const items = [];
     for (const { restaurant, x, y } of markers) {
@@ -596,12 +843,12 @@ export class MarkerRenderer {
   }
 
   getName(restaurant, side) {
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const { dpr, names } = this.sheet;
     const { lines, width, height } = this.nameSize(restaurant);
     const align = lines.length === 1 || side === 'right' ? 'left' : side === 'left' ? 'right' : 'center';
     const quiet = this.statusOf(restaurant).faded;
-    const key = `name-${restaurant.id}-${Boolean(this.view.dark)}-${align}-${quiet}-${dpr}`;
-    const cached = this.spriteCache.get(key);
+    const key = `${align}-${quiet}-${restaurant.id}`;
+    const cached = names.get(key);
     if (cached) return cached;
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil((width + NAME_EDGE * 2) * dpr);
@@ -617,8 +864,8 @@ export class MarkerRenderer {
     ctx.fillStyle = quiet ? this.inks.quietName : this.inks.name;
     const x = NAME_EDGE + { left: 0, center: width / 2, right: width }[align];
     for (const draw of ['strokeText', 'fillText']) lines.forEach((line, i) => ctx[draw](line, x, NAME_EDGE + (i + 0.5) * NAME_LINE));
-    const sprite = { canvas, size: canvas.width / dpr, height: canvas.height / dpr };
-    this.spriteCache.set(key, sprite);
+    const sprite = createSprite(canvas, canvas.width / dpr, canvas.height / dpr);
+    names.set(key, sprite);
     return sprite;
   }
 
@@ -663,16 +910,22 @@ export class MarkerRenderer {
   /** 1 for a place within the travel time asked for, 0 for one further off, and in
    *  between only while the edge is passing over it. */
   nearnessOf(restaurant) {
+    return this.edge === EVERYWHERE ? 1 : this.nearnessAt(this.view.journeys?.get(restaurant)?.minutes ?? Infinity);
+  }
+
+  nearnessAt(minutes) {
     if (this.edge === EVERYWHERE) return 1;
-    const minutes = this.view.journeys?.get(restaurant)?.minutes ?? Infinity;
     const band = Math.min(WITHIN_SWEEP_BAND, Math.abs(this.edgeGoal - this.edge));
     return band ? clamp((this.edge - minutes) / band + 0.5, 0, 1) : Number(minutes <= this.edge);
   }
 
   /** Radius of a marker at rest, for what it says and how far off it is. */
   restRadiusOf(restaurant) {
-    const radius = restRadius(this.lookOf(restaurant), this.radiusOf(restaurant));
-    return lerp(Math.min(radius, Math.max(FAR_MIN_RADIUS, radius * FAR_SCALE)), radius, this.nearnessOf(restaurant));
+    return this.restRadiusAs(this.lookOf(restaurant), inEater38(restaurant), this.nearnessOf(restaurant));
+  }
+
+  restRadiusAs(look, listed, nearness) {
+    return atNearness(restRadius(look, this.openRadius(listed)), nearness);
   }
 
   /** Which layer a marker belongs on, bottom to top: 'far', 'gone', 'closed',
@@ -680,15 +933,16 @@ export class MarkerRenderer {
    *  selected. */
   layerOf({ restaurant, motion }) {
     if (motion && (motion.open > 0 || motion.active > 0)) return 'raised';
-    if (this.nearnessOf(restaurant) < 0.5) return 'far';
-    if (inEater38(restaurant)) return 'listed';
-    const look = this.lookOf(restaurant);
-    return { open: 'regular', paused: 'closed', late: 'check' }[look] ?? look;
+    return restLayer(this.lookOf(restaurant), inEater38(restaurant), this.nearnessOf(restaurant));
   }
 
   /** Opacity of one of the Eater 38. They share a layer, so each brings its own. */
   listedOpacity(restaurant) {
-    const { opacity } = LOOKS[this.lookOf(restaurant)];
+    return this.listedOpacityAs(this.lookOf(restaurant));
+  }
+
+  listedOpacityAs(look) {
+    const { opacity } = LOOKS[look];
     if (opacity === MARKER_LAYER_OPACITY) return 1;
     return lerp(opacity, opacity === CHECK_LAYER_OPACITY ? LIST_CHECK_OPACITY : LIST_CLOSED_OPACITY, this.grown);
   }
@@ -701,9 +955,13 @@ export class MarkerRenderer {
   /** …and as it is now. Only the 38 themselves ever change: going back, the other
    *  thousands arrive at their usual size. */
   radiusOf(restaurant) {
+    return this.openRadius(inEater38(restaurant));
+  }
+
+  openRadius(listed) {
     const zoom = this.map.getZoom();
     const radius = markerRadius(zoom);
-    return this.grown && inEater38(restaurant) ? lerp(radius, markerRadius(zoom, LIST_RADIUS_STOPS), this.grown) : radius;
+    return this.grown && listed ? lerp(radius, markerRadius(zoom, LIST_RADIUS_STOPS), this.grown) : radius;
   }
 
   /** A marker's own spot on screen, before any fan moves it. */
@@ -713,27 +971,42 @@ export class MarkerRenderer {
     return { x: point.x + offset.x, y: point.y + offset.y };
   }
 
-  /** Every marker where it currently is on screen. Shared by drawing and hit
-   *  testing, so what you press is always what you see. */
-  placeMarkers() {
+  /** The columns of the restaurants on the map, where the camera has them now. Shared by
+   *  drawing and hit testing, so what you press is always what you see. */
+  dots() {
     const { restaurants } = this.view;
-    return restaurants.map((restaurant) => {
-      const home = this.homePx(restaurant);
-      const motion = this.motion.get(restaurant.id) ?? null;
-      return { restaurant, home, motion, x: home.x + (motion?.x ?? 0), y: home.y + (motion?.y ?? 0) };
-    });
+    if (this.dotsNow?.restaurants !== restaurants) this.dotsNow = new Dots(restaurants);
+    this.dotsNow.place(this.map);
+    return this.dotsNow;
+  }
+
+  /** One of them, as `dots` has it, where it currently is on screen. */
+  markerAt(dots, index, motion = this.motion.get(dots.restaurants[index].id) ?? null) {
+    const home = { x: dots.x[index], y: dots.y[index] };
+    return { restaurant: dots.restaurants[index], index, home, motion, x: home.x + (motion?.x ?? 0), y: home.y + (motion?.y ?? 0) };
+  }
+
+  /** Every marker where it currently is on screen. */
+  placeMarkers() {
+    const dots = this.dots();
+    return dots.restaurants.map((_, index) => this.markerAt(dots, index));
+  }
+
+  /** The markers that `entries` (id → …) are about, leaving out any not on the map. */
+  markersOf(dots, entries) {
+    const markers = [];
+    for (const id of entries.keys()) {
+      const index = dots.indexOf(id);
+      if (index !== undefined) markers.push(this.markerAt(dots, index));
+    }
+    return markers;
   }
 
   /** First half of a frame, before the map paints: move the dots on, and draw the
    *  ones at rest off screen. */
   prepare() {
     if (!this.map || !this.host || !this.painter) return;
-    this.frameView = this.read();
-    try {
-      this.arrange();
-    } finally {
-      this.frameView = null;
-    }
+    this.withView(() => this.arrange());
   }
 
   arrange() {
@@ -747,71 +1020,305 @@ export class MarkerRenderer {
 
     // The map also paints when no dot has changed, as its own tiles and labels fade
     // in: most frames, on a slow connection. What was drawn for the last one still holds.
-    const { restaurants, statuses, selected, dark, eater38, within, journeys } = this.view;
+    const { restaurants, statuses, anyTime, selected, dark, eater38, within, journeys } = this.view;
     const { lng, lat } = map.getCenter();
-    const camera = [map.getZoom(), lng, lat, map.getBearing(), map.getPitch()];
     const { drawingBufferWidth, drawingBufferHeight } = painter.gl;
-    const screen = [painter, width, height, drawingBufferWidth, drawingBufferHeight, window.devicePixelRatio];
-    const inputs = [...camera, ...screen, restaurants, statuses, selected, dark, eater38, within, journeys, eater38 && map.isMoving()];
-    const same = inputs.every((input, i) => input === this.sceneInputs[i]);
-    if (this.scene && same && !this.lastTick) return;
+    const zoom = map.getZoom();
+    const at = [lng, lat, eater38 && map.isMoving()];
+    const inputs = [
+      zoom, map.getBearing(), map.getPitch(),
+      painter, width, height, drawingBufferWidth, drawingBufferHeight, window.devicePixelRatio,
+      restaurants, statuses, anyTime, selected, dark, eater38, within, journeys
+    ];
+    const alike = same(inputs, this.sceneInputs);
+    if (this.scene && alike && !this.lastTick && same(at, this.sceneAt)) {
+      if (!map.isMoving()) this.warm(this.dotsNow);
+      return;
+    }
     this.sceneInputs = inputs;
+    this.sceneAt = at;
 
     // Coming from rest there is no meaningful "time since the last frame".
     const now = performance.now();
     const seconds = this.lastTick ? Math.min(0.05, (now - this.lastTick) / 1000) : 1 / 60;
+    // Nothing has changed since the last frame but where the map is…
+    let panned = alike && !this.lastTick;
     this.updateFan();
     const moving = this.step(seconds);
+    // …and nothing is about to.
+    if (moving) panned = false;
     this.lastTick = moving ? now : 0;
 
-    const onScreen = ({ x, y }) =>
+    const dots = this.dots();
+    dots.classify(statuses, anyTime);
+    const inSight = ({ x, y }) =>
       x >= -MARKER_PADDING && x <= width + MARKER_PADDING && y >= -MARKER_PADDING && y <= height + MARKER_PADDING;
-    const markers = this.placeMarkers().filter((marker) => onScreen(marker.home) || onScreen(marker));
-    this.lastVisible = markers.map((m) => m.restaurant);
-    this.onVisibleCount?.(markers.filter((m) => !this.statusOf(m.restaurant).faded).length);
-    // North first, so each dot overlaps the one behind it (up the screen) the
-    // same way: a consistent scale pattern instead of arbitrary stacking.
-    markers.sort((a, b) => a.y - b.y);
+    const raised = this.markersOf(dots, this.motion).filter(({ motion }) => motion.open > 0 || motion.active > 0);
+    const shown = raised.filter((marker) => inSight(marker.home) || inSight(marker));
+    for (const { index } of raised) dots.raised[index] = 1;
+    for (const { index } of shown) dots.raised[index] = 2;
+    this.look(dots, width, height);
 
-    const layers = { far: [], gone: [], closed: [], check: [], regular: [], listed: [], raised: [] };
-    for (const marker of markers) layers[this.layerOf(marker)].push(marker);
-    layers.listed.sort((a, b) => this.listedOpacity(a.restaurant) - this.listedOpacity(b.restaurant));
+    painter.begin(width, height);
+    const names = this.names.size
+      ? this.nameItems(this.markersOf(dots, this.names).filter((marker) => inSight(marker.home) || inSight(marker)).sort(northFirst), !map.isMoving())
+      : [];
+    if (names.length) painter.seatAll(names.map(({ sprite }) => sprite));
+    // On a pan the dots only shift, all together: the painter has them already, and some
+    // way beyond the screen.
+    const { loaded } = this;
+    const shiftX = panned && dots.camera && loaded?.camera ? dots.camera.x - loaded.camera.x : Infinity;
+    const shiftY = panned && dots.camera && loaded?.camera ? dots.camera.y - loaded.camera.y : Infinity;
+    const slides = Math.abs(shiftX) <= LOAD_MARGIN && Math.abs(shiftY) <= LOAD_MARGIN && painter.holds(painter.dots);
+    if (!slides) this.load(dots, width, height, names);
+    const [x, y] = slides ? [shiftX, shiftY] : [0, 0];
+    for (const { index } of raised) dots.raised[index] = 0;
 
     // Each group off screen, to go on the map at one flat opacity, so overlapping
     // dots do not darken each other.
-    painter.begin(width, height);
-    const groups = [[...layers.far, ...layers.gone, ...layers.closed], layers.check, layers.regular, layers.listed].map((group) =>
-      group.map((marker) => {
-        const sprite = this.spriteOf(marker, this.restRadiusOf(marker.restaurant));
-        return { sprite, x: marker.x, y: marker.y, alpha: 1 };
-      })
-    );
-    groups.forEach((items, index) => {
-      const listed = index === groups.length - 1;
-      const own = listed ? items.map((item, i) => ({ ...item, alpha: this.listedOpacity(layers.listed[i].restaurant) })) : items;
-      painter.prepareGroup(index, own, groups.slice(index + 1).flat());
-    });
-    painter.prepareGroup(groups.length, this.nameItems(markers, !map.isMoving()));
+    const { groups } = this.loaded;
+    const { picked } = this;
+    for (let i = 0; i < groups.length; i++) {
+      const { from, to, above } = groups[i];
+      // A group is as big as the screen, so it is worth knowing that none of it would show.
+      let k = from;
+      while (k < to && !inSight({ x: picked.x[k] + x, y: picked.y[k] + y })) k += 1;
+      painter.prepareGroup(i, painter.dots, k < to ? from : to, to, above, x, y);
+    }
+    if (names.length) {
+      const column = (key) => names.map((item) => item[key]);
+      painter.load(painter.names, names.length, column('x'), column('y'), column('sprite'), column('alpha'));
+    }
+    painter.prepareGroup(groups.length, painter.names, 0, names.length);
 
-    this.scene = { width, height, clusters: clusterRaised(layers.raised) };
+    this.scene = { width, height, clusters: clusterRaised(shown.sort(northFirst)) };
     if (moving) this.schedule();
+    else if (!map.isMoving()) this.warm(dots);
+  }
+
+  /** Note which dots are in sight, and count those that are open. */
+  look({ restaurants, length, x, y, raised, faded }, width, height) {
+    const right = width + MARKER_PADDING;
+    const bottom = height + MARKER_PADDING;
+    this.seen = this.seen?.length >= length ? this.seen : new Int32Array(length);
+    const { seen, lastVisible } = this;
+    let count = 0;
+    let open = 0;
+    let changed = false;
+    for (let i = 0; i < length; i++) {
+      const inSight = raised[i] ? raised[i] === 2 : x[i] >= -MARKER_PADDING && x[i] <= right && y[i] >= -MARKER_PADDING && y[i] <= bottom;
+      if (!inSight) continue;
+      if (lastVisible[count] !== restaurants[i]) changed = true;
+      seen[count++] = i;
+      if (!faded[i]) open += 1;
+    }
+    if (changed || count !== lastVisible.length) {
+      const visible = new Array(count);
+      for (let k = 0; k < count; k++) visible[k] = restaurants[seen[k]];
+      this.lastVisible = visible;
+    }
+    this.onVisibleCount?.(open);
+  }
+
+  /** Send the dots at rest to the painter: layer by layer from the bottom, and north first
+   *  in each, so each dot overlaps the one behind it (up the screen) the same way: a
+   *  consistent scale pattern instead of arbitrary stacking. */
+  load(dots, width, height, names) {
+    const { painter } = this;
+    const { x, y, order, raised, kinds, kindOf, length } = dots;
+    const sweeping = this.edge !== EVERYWHERE;
+    dots.sort();
+    if (sweeping) dots.time(this.view.journeys);
+    for (const kind of kinds) {
+      kind.sprite = kind.farSprite = null;
+      kind.opacity = kind.listed ? this.listedOpacityAs(kind.look) : 1;
+    }
+
+    // The Eater 38 go in twice: solid, to be cut out of what is below them, and as they
+    // are drawn.
+    if (!(this.picked?.index.length >= length)) {
+      this.picked = {
+        // north to south
+        index: new Int32Array(length),
+        layer: new Uint8Array(length),
+        inOrder: [], // the sprite of each
+        // layer by layer, as the painter gets them
+        x: new Float64Array(2 * length),
+        y: new Float64Array(2 * length),
+        alpha: new Float32Array(2 * length),
+        sprite: []
+      };
+    }
+    const { picked } = this;
+    const seats = names.map(({ sprite }) => sprite);
+    const draw = (kind, nearness) => {
+      const sprite = this.restSprite(kind, nearness);
+      seats.push(sprite);
+      return sprite;
+    };
+    const counts = new Int32Array(LAYERS.length + 1);
+    const reach = MARKER_PADDING + LOAD_MARGIN;
+    const right = width + reach;
+    const bottom = height + reach;
+    let count = 0;
+    for (let k = 0; k < length; k++) {
+      const i = order[k];
+      if (raised[i] || !(x[i] >= -reach && x[i] <= right && y[i] >= -reach && y[i] <= bottom)) continue;
+      const kind = kinds[kindOf[i]];
+      const nearness = sweeping ? this.nearnessAt(dots.minutes[i]) : 1;
+      const layer = nearness < 0.5 ? 0 : kind.layer;
+      let sprite;
+      if (nearness === 1) sprite = kind.sprite ??= draw(kind, 1);
+      else if (nearness === 0) sprite = kind.farSprite ??= draw(kind, 0);
+      else sprite = draw(kind, nearness);
+      picked.index[count] = i;
+      picked.layer[count] = layer;
+      picked.inOrder[count++] = sprite;
+      counts[layer + 1] += 1;
+    }
+
+    for (let layer = 1; layer < counts.length; layer++) counts[layer] += counts[layer - 1];
+    const starts = Array.from(counts);
+    const listed = [];
+    for (let k = 0; k < count; k++) {
+      const layer = picked.layer[k];
+      const i = picked.index[k];
+      if (layer === LISTED) {
+        listed.push({ i, sprite: picked.inOrder[k], opacity: kinds[kindOf[i]].opacity });
+        continue;
+      }
+      const at = counts[layer]++;
+      picked.x[at] = x[i];
+      picked.y[at] = y[i];
+      picked.sprite[at] = picked.inOrder[k];
+      picked.alpha[at] = 1;
+    }
+    listed.sort((a, b) => a.opacity - b.opacity);
+    listed.forEach(({ i, sprite, opacity }, k) => {
+      for (const at of [starts[LISTED] + k, count + k]) {
+        picked.x[at] = x[i];
+        picked.y[at] = y[i];
+        picked.sprite[at] = sprite;
+        picked.alpha[at] = at < count ? 1 : opacity;
+      }
+    });
+
+    const total = count + listed.length;
+    painter.seatAll(seats);
+    painter.load(painter.dots, total, picked.x, picked.y, picked.sprite, picked.alpha);
+    const [, , , check, regular, solid] = starts;
+    this.loaded = {
+      camera: dots.camera,
+      groups: [
+        { from: 0, to: check, above: count },
+        { from: check, to: regular, above: count },
+        { from: regular, to: solid, above: count },
+        { from: count, to: total, above: total }
+      ]
+    };
+  }
+
+  /** The picture of a kind of dot at rest. */
+  restSprite({ look, listed, priceRange }, nearness) {
+    return this.getSprite(priceRange, this.restRadiusAs(look, listed, nearness), look);
+  }
+
+  // ---- Drawing ahead ------------------------------------------------------------
+
+  /**
+   * Draw every size a pinch could need while nothing is moving, a few in each idle moment.
+   * A dot takes 2D canvas calls and a shadow to draw, and each fifth of a pixel is a new
+   * one: too slow for the middle of a gesture.
+   */
+  warm(dots) {
+    const { eater38, within } = this.view;
+    const { painter, sheet, warming } = this;
+    const key = [painter, sheet, dots.kindsKey, Boolean(eater38), within != null];
+    // A pinch that filled the atlas emptied it of what was put there.
+    const holds = !warming?.done || warming.atlas === painter.atlas.sheet || !painter.fits(warming.area);
+    if (warming && holds && same(key, warming.key)) return;
+    this.stopWarming();
+    this.warming = { key, dots, wanted: null, area: 0, queue: null, done: false, atlas: null, cancel: null };
+    this.warmSoon();
+  }
+
+  /** Every size of every kind of dot, the furthest from the size on screen first. */
+  planWarming(warming) {
+    const { eater38, within } = this.view;
+    const wanted = new Map();
+    for (const { look, listed, priceRange } of warming.dots.kinds) {
+      const stops = eater38 && listed ? LIST_RADIUS_STOPS : undefined;
+      for (const nearness of within == null ? [1] : [1, 0]) {
+        const size = (open) => atNearness(restRadius(look, open), nearness);
+        const now = size(this.openRadius(listed));
+        const last = Math.round(size(markerRadius(Infinity, stops)) * STEPS);
+        for (let step = Math.round(size(markerRadius(-Infinity, stops)) * STEPS); step <= last; step++) {
+          const key = `${look} ${priceRange || ''} ${step}`;
+          if (wanted.has(key)) continue;
+          const radius = step / STEPS;
+          wanted.set(key, { look, priceRange, radius, off: Math.abs(radius - now) });
+          warming.area += (Math.ceil(spriteSize(look, radius) * this.sheet.dpr) + 1) ** 2;
+        }
+      }
+    }
+    warming.wanted = [...wanted.values()].sort((a, b) => b.off - a.off);
+    warming.queue = [...warming.wanted];
+  }
+
+  warmSoon() {
+    const { warming } = this;
+    if (globalThis.requestIdleCallback) {
+      const id = requestIdleCallback((deadline) => this.warmSome(() => deadline.timeRemaining() > WARM_SPARE));
+      warming.cancel = () => cancelIdleCallback(id);
+    } else {
+      const id = setTimeout(() => {
+        const end = performance.now() + WARM_SLICE;
+        this.warmSome(() => performance.now() < end);
+      }, 50);
+      warming.cancel = () => clearTimeout(id);
+    }
+  }
+
+  warmSome(more) {
+    const { warming, map, painter } = this;
+    if (!warming || !map || !painter) return;
+    warming.cancel = null;
+    this.withView(() => {
+      // Another time: `arrange` asks again when the map comes to rest.
+      if (map.isMoving() || this.lastTick || this.sheet !== warming.key[1]) {
+        this.warming = null;
+        return;
+      }
+      if (!warming.queue) this.planWarming(warming);
+      while (warming.queue.length && more()) {
+        const few = warming.queue.splice(-WARM_AT_ONCE).map(({ look, priceRange, radius }) => this.getSprite(priceRange, radius, look));
+        if (painter.seatAhead(few, warming.area)) warming.queue = [...warming.wanted];
+      }
+      if (warming.queue.length) {
+        this.warmSoon();
+        return;
+      }
+      warming.done = true;
+      warming.atlas = painter.atlas.sheet;
+      warming.wanted = warming.dots = null;
+    });
+  }
+
+  stopWarming() {
+    this.warming?.cancel?.();
+    this.warming = null;
   }
 
   /** Second half: everything onto the map, bottom to top. */
   paint() {
     if (!this.map || !this.painter || !this.scene) return;
-    this.frameView = this.read();
-    try {
-      this.compose();
-    } finally {
-      this.frameView = null;
-    }
+    this.withView(() => this.compose());
   }
 
   compose() {
     const { map, painter, scene } = this;
     const { width, height, clusters } = scene;
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const { dpr } = this.sheet;
     const { userLocation, root, dark } = this.view;
     const theme = dark ? 'dark' : 'light';
     const settled = !map.isMoving();
@@ -825,9 +1332,9 @@ export class MarkerRenderer {
       if (!markers.some(({ motion }) => motion.open)) return;
       painter.drawPatch(`plate-${i}`, { box, key: keys[i], paint: (ctx) => this.drawPlate(ctx, markers) }, dpr, settled);
     });
-    ['closed', 'check', 'open'].forEach((look, index) => painter.drawGroup(index, LOOKS[look].opacity));
-    painter.drawGroup(3, 1); // the Eater 38
-    painter.drawGroup(4, 1); // the names
+    ['closed', 'check', 'open'].forEach((look, index) => painter.drawGroup(index, LOOKS[look].opacity * this.arrived));
+    painter.drawGroup(3, this.arrived); // the Eater 38
+    painter.drawGroup(4, this.arrived); // the names
 
     if (userLocation && hasCoordinates(userLocation)) {
       const at = map.project([userLocation.lon, userLocation.lat]);
@@ -985,21 +1492,29 @@ export class MarkerRenderer {
     return this.getSprite(restaurant.priceRange, radius, this.lookOf(restaurant), Boolean(motion && motion.open > motion.active));
   }
 
-  /** Sprites are cut at every fifth of a pixel: fine enough that a growing dot
-   *  looks continuous, coarse enough that they are nearly always cached. */
-  getSprite(priceRange, exactRadius, kind = 'open', washed = false) {
+  /** The pictures drawn for this theme and screen. Those for another are let go. */
+  get sheet() {
+    const dark = Boolean(this.view.dark);
     const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const step = Math.round(exactRadius * 5);
-    const key = `${this.view.dark ? 'dark' : 'light'}-${priceRange || 'none'}-${step}-${dpr}-${kind}-${washed}`;
-    const cached = this.spriteCache.get(key);
-    if (cached) return cached;
+    if (this.sheetNow?.dark !== dark || this.sheetNow.dpr !== dpr) this.sheetNow = { dark, dpr, dots: new Map(), names: new Map() };
+    return this.sheetNow;
+  }
 
-    const radius = step / 5;
+  getSprite(priceRange, exactRadius, kind = 'open', washed = false) {
+    const { dpr, dots } = this.sheet;
+    const step = Math.round(exactRadius * STEPS);
+    // Its price, then a number for the rest: this is asked for every kind of dot on every frame.
+    let priced = dots.get(priceRange || '');
+    if (!priced) dots.set(priceRange || '', (priced = new Map()));
+    const key = (step * LOOK_NAMES.length + LOOK_NAMES.indexOf(kind)) * 2 + Number(washed);
+    const cached = priced.get(key);
+    if (cached) return cached;
+    if (priced.size > SPRITES_MAX) priced.clear();
+
+    const radius = step / STEPS;
     const look = markerLook(radius);
-    // Just enough margin for the ring and shadow. Zoomed out there are well over a
-    // thousand of these per frame, and blank margin costs as much as ink.
-    const badgeSize = ['paused', 'check', 'late'].includes(kind) ? radius * BADGE_SCALE : 0;
-    const size = Math.max(radius + look.stroke / 2 + look.shadowBlur + look.shadowY + 1, radius * 0.7 + badgeSize + 1) * 2;
+    const badgeSize = hasBadge(kind) ? radius * BADGE_SCALE : 0;
+    const size = spriteSize(kind, radius, look);
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(size * dpr);
     canvas.height = Math.ceil(size * dpr);
@@ -1009,8 +1524,8 @@ export class MarkerRenderer {
     // Not plain `dpr`: the canvas is rounded up to whole pixels, and the sprite is
     // later drawn at exactly `size`.
     ctx.scale(canvas.width / size, canvas.height / size);
-    const sprite = { canvas, size };
-    this.spriteCache.set(key, sprite);
+    const sprite = createSprite(canvas, size);
+    priced.set(key, sprite);
     if (kind === 'gone') {
       this.drawCross(ctx, center, radius, washed ? 0.5 : 1);
       return sprite;
@@ -1109,13 +1624,28 @@ export class MarkerRenderer {
    *  where it has moved to. */
   hitTest(point, touch = false) {
     if (!this.map) return null;
+    return this.withView(() => this.dotUnder(point, touch) ?? this.nameUnder(point));
+  }
+
+  dotUnder(point, touch) {
     const extra = touch ? TOUCH_HIT_EXTRA : HIT_EXTRA;
     const { selected } = this.view;
+    const dots = this.dots();
     const candidates = [];
-    for (const { restaurant, x, y } of this.placeMarkers()) {
+    const consider = ({ restaurant, index, x, y }) => {
       const distance = Math.hypot(point.x - x, point.y - y);
       const radius = restaurant.id === selected?.id ? 17 : 13;
-      if (distance <= radius + extra) candidates.push({ restaurant, distance });
+      if (distance <= radius + extra) candidates.push({ restaurant, index, distance });
+    };
+    // This runs whenever the mouse moves, so most are ruled out by a glance.
+    const reach = 17 + extra;
+    for (let i = 0; i < dots.length; i++) {
+      if (Math.abs(dots.x[i] - point.x) > reach || Math.abs(dots.y[i] - point.y) > reach) continue;
+      if (!this.motion.has(dots.restaurants[i].id)) consider(this.markerAt(dots, i, null));
+    }
+    if (this.motion.size) {
+      this.markersOf(dots, this.motion).forEach(consider);
+      candidates.sort((a, b) => a.index - b.index); // near ties go by the order they come in
     }
     candidates.sort((a, b) => {
       const distanceDifference = a.distance - b.distance;
@@ -1129,15 +1659,16 @@ export class MarkerRenderer {
         String(a.restaurant.id).localeCompare(String(b.restaurant.id))
       );
     });
-    return candidates[0]?.restaurant ?? this.nameUnder(point);
+    return candidates[0]?.restaurant ?? null;
   }
 
   /** The restaurant whose name is under a point. */
   nameUnder(point) {
     if (!this.names.size) return null;
-    for (const { restaurant, x, y } of this.placeMarkers()) {
+    const markers = this.markersOf(this.dots(), this.names).sort((a, b) => a.index - b.index);
+    for (const { restaurant, x, y } of markers) {
       const name = this.names.get(restaurant.id);
-      if (!name || name.alpha < 0.5) continue;
+      if (name.alpha < 0.5) continue;
       const box = nameBox({ x, y, radius: this.nameReach(restaurant), ...this.nameSize(restaurant) }, name.side);
       if (point.x >= box.left && point.x <= box.right && point.y >= box.top - 4 && point.y <= box.bottom + 4) return restaurant;
     }

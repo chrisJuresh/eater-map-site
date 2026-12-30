@@ -1,7 +1,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { FAN_CLEARANCE, FAN_GAP, FAN_MAX, FAN_OPEN_SLACK, MAX_ZOOM, markerRadius } from '../constants.js';
-import { layoutFan, stackOffset } from './fan.js';
+import { layoutFan, stackOffset, worldOf } from './fan.js';
 
 // Restaurants placed by px offset from Charing Cross, as they stand at zoom 16.
 const LAT = 51.5074;
@@ -100,6 +100,18 @@ describe('layoutFan', () => {
       previous = now;
     }
     expect(previous).toBe(0);
+  });
+});
+
+describe('worldOf', () => {
+  it('is Web Mercator, worked out once for a list', () => {
+    const data = [at('a', 0, 0), { id: 'b', lon: 180, lat: 0 }, { id: 'c', lon: -180, lat: 85.0511287798 }];
+    const { x, y } = worldOf(data);
+    expect(x[0]).toBeCloseTo((LON + 180) / 360, 14);
+    expect([x[1], y[1], x[2]]).toEqual([1, 0.5, 0]);
+    expect(y[2]).toBeCloseTo(0, 9);
+    expect(worldOf(data).x).toBe(x);
+    expect(worldOf([...data]).x).not.toBe(x);
   });
 });
 
