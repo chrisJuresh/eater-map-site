@@ -1,4 +1,5 @@
 import adapter from '@sveltejs/adapter-static';
+import { writeOfflineList } from './scripts/offline-list.mjs';
 import { addPreloads } from './scripts/preload.mjs';
 
 const site = adapter({
@@ -16,6 +17,7 @@ const config = {
       async adapt(builder) {
         await site.adapt(builder);
         addPreloads();
+        await writeOfflineList();
       }
     },
     serviceWorker: {

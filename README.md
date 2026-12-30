@@ -19,6 +19,7 @@ Eater publishes hundreds of excellent London restaurant guides, but each one is 
 - **Search and navigate.** Full-text search across names, addresses, descriptions, and guide titles; place/address geocoding via Nominatim; a switch to show only the Eater 38, with bigger dots; an in-view list sorted by price tier and distance from Charing Cross; Google Maps and Citymapper directions (with an Android app intent and Play Store fallback).
 - **Shareable deep links.** `?r=<id>` selects a restaurant and `#zoom/lat/lon` restores the camera — written with `replaceState`, so links are shareable and work offline without polluting history; the Share button in the details panel copies them for you.
 - **Installable PWA** with Android install prompt, iOS instructions, and persistent-storage requests so the browser keeps the offline cache.
+- **Android app** (`android/`): the same site in a window of its own, which saves the offline map with the app closed, on Wi-Fi only.
 
 ## How it works
 
@@ -90,6 +91,7 @@ pnpm dedupe:data     # re-run the restaurant dedupe (dry-run without --write)
 data-pipeline/            Python scrapers (sitemap audit, batch downloader, HTML->SQLite)
   scripts/                Basemap, rail-network, and public-data build scripts
 scripts/                  Build-time data fetch + dedupe (run by pnpm build)
+android/                  The Android app: Java, build script and notes
 src/
   lib/constants.js        Every tuned constant in one place
   lib/state.svelte.js     AppState (Svelte 5 runes)
