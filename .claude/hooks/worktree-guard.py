@@ -21,12 +21,10 @@ Three hooks hold the ends of that:
     denies them in a worktree sitting on the integration branch, and denies them in a
     worktree whose PR has already merged — because "a new worktree every time" is only
     a real rule if reusing a spent one is refused.
-  * `Stop` refuses to end a session that is walking away from committed-but-unlanded
-    work — a branch that only exists on this disk is not a delivered change — and
-    refuses just as much to end one sitting in a worktree whose PR *has* merged. The
-    teardown is the half that used to be nobody's: the change lands, the reply is
-    truthful, and a stale checkout plus a live push target stay behind for the next
-    session to work out the status of.
+  * `Stop` reminds a session, once, that its worktree is holding undelivered work, or
+    that its PR has merged and the tree is still standing. It runs at the end of every
+    *turn*, not at the end of a session, so it cannot tell finishing from pausing to ask
+    the user something. That is why it asks once per state and then gets out of the way.
   * `SessionStart` states the protocol, so an agent knows it before its first denial
     rather than after, and reports landed worktrees an earlier session left on disk.
 
@@ -82,10 +80,10 @@ DEFAULT_INTEGRATION_BRANCH = "development"
 # repo has ruled out is a remedy nobody can take.
 DEFAULT_WORKTREES_ROOT = ".claude/worktrees"
 
-# How many times `Stop` may refuse before it gives up and lets the session end. A hook
-# that can block forever is a hook that hangs a session, and an agent that has ignored
-# the same instruction twice is not going to take it on the third telling.
-MAX_STOP_BLOCKS = 2
+# How many times `Stop` may ask about one held state. `Stop` fires whenever a turn ends,
+# including a turn that ends in a question for the user, so a second refusal does not
+# reach an agent that forgot: it reaches one that has already read this and answered.
+MAX_STOP_BLOCKS = 1
 
 FILE_TOOLS = {"Edit", "Write", "NotebookEdit"}
 SHELL_TOOLS = {"Bash", "PowerShell"}
@@ -109,6 +107,17 @@ MUTATORS = {
     "clean",
     "rm",
     "mv",
+}
+
+# Commands whose arguments are text: a `git add` among them is being searched for or
+# printed, not run.
+_TEXT_COMMANDS = {
+    "echo", "printf", "grep", "egrep", "fgrep", "rg", "cat", "man", "which", "type",
+    "Write-Output", "Write-Host", "Select-String",
+}
+_RUN_TEXT = {
+    "sh", "bash", "zsh", "eval", "xargs", "pwsh", "powershell", "powershell.exe",
+    "iex", "Invoke-Expression",
 }
 
 # The characters a shell reads as operators rather than as part of a word. `\n` is in the
@@ -164,6 +173,15 @@ def key(path) -> str:
     down on the very tree it was protecting.
     """
     return os.path.normcase(os.path.realpath(str(path)))
+
+
+def shell_path(path) -> str:
+    """A path as it should be printed inside a command, for any shell a session has.
+
+    Forward slashes and double quotes, because Git Bash reads a bare `C:\\Users\\x` as
+    `C:Usersx`: a printed remedy that cannot run is worse than none.
+    """
+    return '"' + str(path).replace("\\", "/") + '"'
 
 
 def find_tree(start: Path):
@@ -282,6 +300,22 @@ class Delivery:
     worktree yet, and a placeholder filled in some messages and left standing in others is
     worse than one that never fills.
 
+    Three more keys move only *where* the default sequence stops or how a tree is cut:
+
+        "delivery": {
+          "endsAt": "push",                  // or "pr", or "merge" (the default)
+          "draft": true,                     // open PRs as drafts; implies "pr"
+          "create": "node scripts/new.mjs <name> --base <integration>"
+        }
+
+    `endsAt` exists because the commonest conflict between a repository's policy and this
+    hook was a repository that ends every run at a pushed branch, or at an open pull
+    request, into a branch it cannot list in `protectedMergeTargets` because the branch
+    changes per batch. `Stop` then prescribed a PR and a merge that the repository forbids,
+    twice per session. `create` exists because the remedy text printed a bare
+    `git worktree add` beside a repository's own script that also installs dependencies and
+    copies ignored config, and sessions took the bare command: measured, seven of eight.
+
     Every key is optional and absence means the default, so a repository that has declared
     nothing reads exactly as it did before this existed. That is the point: the repository
     that needs this is the one that has already written its protocol down somewhere, and
@@ -292,9 +326,20 @@ class Delivery:
         blob = blob if isinstance(blob, dict) else {}
         self.command = phrase(blob.get("command"))
         self.teardown = phrase(blob.get("teardown"))
+        self.create = phrase(blob.get("create"))
         # Only an explicit `false` turns it off. An absent key is not a repository saying
         # it enters by path; it is a repository that has not been asked.
         self.enter = blob.get("enterWorktree") is not False
+        self.draft = blob.get("draft") is True
+        ends = (phrase(blob.get("endsAt")) or "").lower()
+        ends = ends if ends in {"merge", "pr", "push"} else "merge"
+        # A draft cannot be merged — the forge refuses — so a repository that drafts its
+        # pull requests ends at the open PR whatever else it said.
+        self.ends_at = "pr" if self.draft and ends == "merge" else ends
+
+    def stops_before_merge(self) -> bool:
+        """This repository's runs end before any merge: at a pushed branch or an open PR."""
+        return self.ends_at != "merge"
 
     def fill(self, command: str, tree, topic: str | None) -> str:
         return command.replace("<name>", Path(tree).name).replace("<branch>", topic or "<branch>")
@@ -314,6 +359,23 @@ class Delivery:
         )
 
     def protocol(self, branch: str) -> str:
+        if not self.command and self.ends_at == "push":
+            return (
+                f"The protocol: {self.entering()} before the first edit. Work, commit, then "
+                "`git push -u origin HEAD` — this repository ends a run at the pushed branch, "
+                "and a pull request is opened only when someone asks for one. A second change "
+                "in the same session starts a new worktree — one worktree, one branch, one "
+                "change."
+            )
+        if not self.command and self.ends_at == "pr":
+            draft = " --draft" if self.draft else ""
+            return (
+                f"The protocol: {self.entering()} before the first edit. Work, commit, "
+                f"`git push -u origin HEAD`, then `gh pr create --base {branch}{draft}` — this "
+                "repository ends a run at the open pull request, and merging it is a "
+                "person's decision. A second change in the same session starts a new "
+                "worktree — one worktree, one branch, one PR, one change."
+            )
         if not self.command:
             return PROTOCOL.format(branch=branch, enter=self.entering())
         return (
@@ -325,6 +387,20 @@ class Delivery:
 
     def base_note(self, branch: str, worktrees: str) -> str:
         stale = "\n\n" + STALE_LOCAL.format(branch=branch)
+        if self.create:
+            # Printed instead of the bare `git worktree add`, never beside it: offered both,
+            # sessions take the shorter one and then find, at the first test run, everything
+            # the repository's own command would have set up.
+            create = self.create.replace("<integration>", branch)
+            enter = "enter the path it prints" if self.enter else "work in the path it prints"
+            return (
+                f"The base is `origin/{branch}` — the FETCHED remote tip. Cut the worktree "
+                f"with this repository's own command:\n`{create}`\nFill in any `<name>` "
+                f"and `<branch>`, run it otherwise as written, and {enter}. It cuts the "
+                "tree and does the setup a hand-made one lacks — "
+                "dependencies, ignored config, the toolchain — so do not reconstruct it "
+                "with git by hand." + stale
+            )
         if self.enter:
             return BASE_NOTE.format(branch=branch, worktrees=worktrees) + stale
         # Half of BASE_NOTE is about `worktree.baseRef` choosing the wrong base, which is
@@ -365,23 +441,41 @@ class Delivery:
                 "is what this repository has instead of the push-PR-merge sequence, so do "
                 "not reconstruct that sequence by hand here."
             )
-        if protected:
+        if self.ends_at == "push":
+            return (
+                commit
+                + "2. `git push -u origin HEAD`\n"
+                "3. Stop there. This repository ends a run at the pushed branch: say in "
+                "your reply that it is pushed and waiting, and open a pull request only "
+                "when someone asks for one.\n"
+            )
+        draft = " --draft" if self.draft else ""
+        if protected or self.ends_at == "pr":
+            why = (
+                f"`{branch}` is a protected branch here"
+                if protected
+                else "This repository ends a run at the open pull request"
+            )
             last = (
-                f"4. Leave the pull request open. `{branch}` is a protected branch here, "
+                f"4. Leave the pull request open. {why}, "
                 "so merging it is a person's decision — say in your reply that it is "
                 "open and waiting, and do not delete the branch it is opened from."
+                + (" It stays a draft: marking it ready for review is a person's act too."
+                   if self.draft else "")
             )
         else:
             last = (
-                "4. `gh pr merge --squash` (add `--admin` only if the repo's checks do "
-                "not apply here). Never `--delete-branch`: it makes `gh` check out the "
-                "base branch this main checkout permanently holds, so it fails *after* "
-                "the merge and leaves the branch it was asked to delete on the remote."
+                "4. `gh pr merge --squash`. Never `--admin`, or any other way past the "
+                "forge's own protection: whether its checks apply is the repository's "
+                "decision, and a merge the forge refuses is a question for a person. Never "
+                "`--delete-branch` either: it makes `gh` check out the base branch locally "
+                "after the merge, which fails wherever another worktree holds that branch, "
+                "and then leaves the branch it was asked to delete on the remote."
             )
         return (
             commit
             + "2. `git push -u origin HEAD`\n"
-            f"3. `gh pr create --base {branch} --fill`\n"
+            f"3. `gh pr create --base {branch} --fill{draft}`\n"
             + last
             + "\n"
         )
@@ -438,8 +532,9 @@ def reason_protected_merge(branch: str) -> str:
         "The change is still delivered the same way — push and open the PR:\n\n"
         "```\ngit push -u origin HEAD\ngh pr create --base "
         f"{branch} --fill\n```\n\n"
-        "Then leave it open and say so. `land.py` does exactly this and stops at the same "
-        "point.\n\n"
+        "Then leave it open and say so. Or run `python .claude/scripts/land.py`, which is "
+        "allowed here: against a protected branch it pushes, opens the pull request and "
+        "stops before the merge.\n\n"
         "Squash-merging without review is for a batch branch you own; point "
         "`integrationBranch` in `.claude/worktree-per-change.json` at one if that is what "
         "this is."
@@ -505,7 +600,7 @@ def is_spent(common: Path, tree_root: Path, topic: str | None) -> dict | None:
     What is spent is a *branch in a tree*, not a directory name. The marker file is named
     after the worktree's leaf name — the only stable, filesystem-safe handle available —
     so it has to confirm both fields before it applies. Two worktrees can share a leaf
-    name (`../hermes-dev-x` and `.claude/worktrees/hermes-dev-x`), and once cleanup is
+    name (`../app-x` and `.claude/worktrees/app-x`), and once cleanup is
     routine a path gets *reused*: the same name, cut again off the integration branch, for
     the next change. Trusting the filename alone would greet that fresh tree with "your
     change has already landed", which is the most confusing denial this guard can produce.
@@ -630,8 +725,16 @@ def sweep_spent(common: Path) -> tuple[list[str], list[str]]:
     return standing, remains
 
 
-def stop_blocks(common: Path, session: str, bump: bool = False) -> int:
-    path = state_dir(common) / f"stop-{re.sub(r'[^A-Za-z0-9._-]', '_', session)}.json"
+def stop_blocks(common: Path, session: str, held: str = "", bump: bool = False) -> int:
+    """How often `Stop` has asked this session about this held state.
+
+    Keyed on the state — the tree, its `HEAD` and the kind of thing held — and not on the
+    session alone: a session-wide count was spent on a legitimate early block, and the same
+    session later left a commit on a merged branch without a word. A new commit, another
+    tree or a different kind of hold is asked about afresh.
+    """
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", f"{session}-{held}" if held else session)
+    path = state_dir(common) / f"stop-{name}.json"
     count = 0
     try:
         count = int(json.loads(path.read_text(encoding="utf-8")).get("blocks", 0))
@@ -644,6 +747,20 @@ def stop_blocks(common: Path, session: str, bump: bool = False) -> int:
         except OSError:
             pass
     return count
+
+
+def prune_stop_records(common: Path, days: int = 7) -> None:
+    """Drop old `Stop` counts: keyed per held state, they gain a file per commit stopped on."""
+    cutoff = time.time() - days * 86400
+    try:
+        for path in state_dir(common).glob("stop-*.json"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
 
 
 # ------------------------------------------------------------------- command parse
@@ -802,7 +919,10 @@ def git_calls(command: str):
     """
     calls = []
     chain = None
-    for tokens in segments(command):
+    commands = segments(command)
+    # `echo git add -A | sh` prints a command and then runs it.
+    printed_only = not any(tokens and names(tokens[0], _RUN_TEXT) for tokens in commands)
+    for tokens in commands:
         if not tokens:
             continue
         if names(tokens[0], _CHDIR):
@@ -810,6 +930,8 @@ def git_calls(command: str):
             # read for its path only — whether the `cd` would have *succeeded* is not a
             # question worth answering, since a command whose `cd` failed writes nothing.
             chain = joined(chain, dir_token(tokens[1])) if len(tokens) > 1 else None
+            continue
+        if printed_only and names(tokens[0], _TEXT_COMMANDS):
             continue
         index = 0
         while index < len(tokens):
@@ -836,6 +958,29 @@ def git_calls(command: str):
     return calls
 
 
+def harmless(subcommand: str, args: list[str], branch: str) -> bool:
+    """A `MUTATORS` spelling that changes nothing, or only what `git pull` would.
+
+    `merge --ff-only origin/<branch>` is `git pull --ff-only` in two steps, and the
+    protocol asks for that. No other target qualifies: fast-forwarding to a topic branch
+    puts unmerged work in the main checkout.
+    """
+    comment = next((at for at, arg in enumerate(args) if arg.startswith("#")), len(args))
+    args = args[:comment]
+    if args[:1] == ["--help"]:
+        return True
+    if "--dry-run" in args and "--no-dry-run" not in args:
+        return True
+    if subcommand == "apply":
+        return "--apply" not in args and any(
+            flag in args for flag in ("--check", "--stat", "--numstat", "--summary")
+        )
+    if subcommand == "merge":
+        return sorted(arg for arg in args if arg not in {"-q", "--quiet"}) == [
+            "--ff-only", f"origin/{branch}"]
+    return False
+
+
 def merges(tokens: list[str]) -> str | None:
     """What this one command would merge the change with, or None if it would not.
 
@@ -854,13 +999,28 @@ def merges(tokens: list[str]) -> str | None:
     further edit in a tree that has delivered nothing.
     """
     index = 0
+    retarget = None
     while index < len(tokens) and _ASSIGNMENT.match(unquote(tokens[index])):
+        name, _, value = unquote(tokens[index]).partition("=")
+        if name == "CLAUDE_INTEGRATION_BRANCH" and value.strip():
+            retarget = value.strip()
         index += 1
     if index >= len(tokens):
         return None
     head = tokens[index]
-    rest = (unquote(token) for token in tokens[index + 1 :])
+    rest = [unquote(token) for token in tokens[index + 1 :]]
     words = [word for word in rest if word and not word.startswith("-")]
+    # `land.py --dry-run` prints the sequence and runs none of it, and it is the step both
+    # the script and the skill tell a session to read before landing. Counted as a merge,
+    # it spent the tree it was read from — every later edit denied as already delivered —
+    # and against a protected branch it was refused outright. Read off the raw arguments,
+    # because `words` has already dropped everything that starts with `-`.
+    # `--update-main` lands nothing either: it only pulls the main checkout forward.
+    rehearsal = "--dry-run" in rest or "--update-main" in rest
+    # `CLAUDE_INTEGRATION_BRANCH=<batch> python .claude/scripts/land.py` lands into the
+    # batch, not into the branch this repository recorded, and whether it merges at all
+    # depends on that branch. So the target travels with the call: "land.py into <batch>".
+    landing = f"land.py into {retarget}" if retarget else "land.py"
     if names(head, _GH):
         # `gh pr merge`, and not `gh pr view` or `gh pr list`. The pair is looked for
         # anywhere in the arguments rather than at their head, because `gh --repo o/r pr
@@ -869,13 +1029,15 @@ def merges(tokens: list[str]) -> str | None:
         adjacent = any(words[at : at + 2] == ["pr", "merge"] for at in range(len(words)))
         return "gh pr merge" if adjacent else None
     if names(head, _LAND):
-        return "land.py"
+        return None if rehearsal else landing
     if names(head, _PYTHON):
         # `python .claude/scripts/land.py`, which is the shape SKILL.md now recommends and
         # which the old regex never saw at all: the string holds no `gh pr merge`, so the
         # supported delivery route left no mark, the `SessionStart` sweep never reported
         # the tree, and the cleanup gate never fired for it.
-        return "land.py" if any(Path(word).name in _LAND for word in words) else None
+        if not any(Path(word).name in _LAND for word in words):
+            return None
+        return None if rehearsal else landing
     return None
 
 
@@ -941,7 +1103,8 @@ def merge_calls(command: str) -> list[tuple[str, str | None]]:
 PROTOCOL = (
     "The protocol: {enter} before the first edit. Work, commit, "
     "`git push -u origin HEAD`, open a PR into `{branch}` with `gh pr create --base "
-    "{branch}`, then `gh pr merge`. A second change in the same session starts a new "
+    "{branch}`, then `gh pr merge`, unless the user wants to look first or merging would "
+    "put something live that they have not agreed to. A second change starts a new "
     "worktree — one worktree, one branch, one PR, one change."
 )
 
@@ -950,35 +1113,25 @@ BASE_NOTE = (
     "whatever branch the main checkout is sitting on, and never an unfetched local ref. So "
     "create the worktree with git first and enter that path:\n"
     "`git fetch origin {branch} && git worktree add {worktrees}/<name> -b <branch> "
-    "origin/{branch}` then EnterWorktree with that path. `worktree.baseRef` never accepts a "
-    "branch name — it chooses between the repository's default branch and local HEAD, and "
-    "here BOTH are wrong — so a bare EnterWorktree cuts from the wrong place and carries "
-    "changes you did not make into your diff without complaining."
+    "origin/{branch}` then EnterWorktree with that path. A bare EnterWorktree cuts from the "
+    "remote's default branch or from local HEAD, never from a branch you name."
 )
 
-# The base rule is about one moment; this is the same fact for every other moment. They
-# print together because a session that cuts from `origin/` and then *reads* local
-# `{branch}` has the stale answer anyway — later, and with no conflict to warn it.
+# The base rule is about one moment; this is the same fact for every other moment. A
+# session that cuts from `origin/` and then *reads* local `{branch}` has the stale answer
+# anyway, with no conflict to warn it.
 STALE_LOCAL = (
-    "`origin/{branch}` is also what you READ this repository by, not only what you cut "
-    "from. Local `{branch}` is never pulled here — every change lands on the remote, so "
-    "the local ref is behind from the moment anyone merges, and the main checkout's files "
-    "are that stale ref too. Fetch, then ask the remote-tracking ref: `git fetch origin "
-    "{branch}`, then `git log origin/{branch}`, `git diff origin/{branch}...HEAD`, `git "
-    "show origin/{branch}:<path>`, `git merge-base origin/{branch} HEAD`. A bare "
-    "`{branch}`, a bare `git log`, or a file read from the main checkout answers from "
-    "whenever this disk last caught up, and nothing about the answer says it is old."
+    "Read from `origin/{branch}` too (`git log origin/{branch}`, `git show "
+    "origin/{branch}:<path>`): local `{branch}` and the main checkout's files are only as "
+    "new as the last pull."
 )
 
 ESCAPE = (
-    "`/worktree-per-change` has the full protocol. **A session cannot turn this guard "
-    "off**, and reading otherwise wastes a turn finding out: `CLAUDE_WORKTREE_GATE` is "
-    "read from the hook's own environment, so a `CLAUDE_WORKTREE_GATE=off` prefix sets it "
-    "for that one command while the hook that denied the command has already run. Setting "
-    "it for the Claude Code process, or in a settings `env` block, is the operator's move "
-    "and takes a new session. So if this denial is provably wrong, the move that works is "
-    "to say so plainly in your reply — what you were doing, what it blocked, and why the "
-    "guard is wrong — and stop, rather than spending turns on a way around it."
+    "If this denial is wrong, say plainly in your reply what you were doing and what it "
+    "blocked, and stop. A session cannot turn this guard off: `CLAUDE_WORKTREE_GATE` is "
+    "read from the hook's own environment, so a prefix on the command does nothing. It is "
+    "the operator's switch and takes a new session. `/worktree-per-change` has the full "
+    "protocol."
 )
 
 
@@ -1013,7 +1166,9 @@ def cleanup_steps(tree: Path | str, topic: str | None, plan: Delivery) -> str:
             "has to reach the integration branch."
         )
     steps = [
-        "`gh pr view <n> --json state --jq .state` — expect `MERGED`. Ask the forge, "
+        "`gh pr view <n> --json state,headRefOid` — expect `MERGED`, and a `headRefOid` "
+        "equal to `git rev-parse HEAD` here. If they differ, a commit was made after the "
+        "last push and removing the tree loses it. Ask the forge, "
         "not git: `git branch -d`, `--merged` and `merge-base --is-ancestor` all read a "
         "squash-merged branch as unmerged, so under this protocol all three are false "
         "negatives."
@@ -1026,9 +1181,10 @@ def cleanup_steps(tree: Path | str, topic: str | None, plan: Delivery) -> str:
             "take this tree down."
         )
     steps.append(
-        f"`git worktree remove {tree}` — from the main checkout, which is where it is "
-        "allowed and the only place it can run. Nothing can remove the tree it is "
-        "standing in."
+        f"`git worktree remove {shell_path(tree)}` — from the main checkout, because "
+        "nothing can remove the tree it is standing in. If it refuses, the tree holds a "
+        "changed file or a new one git has never seen: look at what it is before "
+        "reaching for `--force`, which deletes it."
     )
     steps.append(
         f"`git branch -D {name}`, then `git ls-remote --heads origin {name}` and "
@@ -1043,13 +1199,20 @@ def cleanup_steps(tree: Path | str, topic: str | None, plan: Delivery) -> str:
     return "\n".join(f"{number}. {step}" for number, step in enumerate(steps, start=1))
 
 
+# The hook sees the file tools and `git`. Saying so is what covers the rest: a model that
+# knows the reason follows it through `sed -i` too, and one that was only denied `Edit`
+# reads the shell as the way through.
+SHELL_WRITES = (
+    "The same goes for writing there through the shell (`sed -i`, a redirect, a script). "
+    "This hook cannot see those, so that part is yours. Files git ignores are exempt."
+)
+
+
 def reason_main_checkout(what: str, branch: str, plan: Delivery, worktrees: str) -> str:
     return (
-        f"Denied: {what} in the main checkout. Every change in this repository is made "
-        "in its own worktree, on its own branch, and reaches the integration branch as a "
-        "merged PR — there is no size of change that skips that, because the exception is "
-        "what puts two writers back in one directory and half-finished work into someone "
-        "else's commit.\n\n"
+        f"Denied: {what} in the main checkout. Other sessions share this directory, so "
+        "every change here is made in its own worktree, on its own branch, whatever its "
+        "size. " + SHELL_WRITES + "\n\n"
         + plan.protocol(branch)
         + "\n\n"
         + plan.base_note(branch, worktrees)
@@ -1109,7 +1272,7 @@ def spent_doubt(marker_path: Path) -> str:
         "**`MERGED`** — the tree really is finished; take the fresh worktree above. "
         "**Anything else** — the mark is wrong, and clearing it is the fix rather than a "
         "workaround:\n"
-        f"`rm {marker_path}`\n"
+        f"`rm {shell_path(marker_path)}`\n"
         "Then carry on in this tree. Clearing a mark for a PR the forge calls `MERGED` is "
         "how a merged branch grows a commit that reaches nobody, so check first, every time."
     )
@@ -1152,7 +1315,7 @@ def emit(payload: dict) -> None:
 
 
 def git(tree: Path, *args: str) -> str | None:
-    """One git call, for the `Stop` hook only. Never on the write path."""
+    """One git call, for `Stop` and for a denial about to be printed. Never on the allow path."""
     try:
         result = subprocess.run(
             ["git", "-C", str(tree), *args],
@@ -1163,6 +1326,25 @@ def git(tree: Path, *args: str) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout.strip() if result.returncode == 0 else None
+
+
+def ignored(root: Path, path: Path, worktrees: str) -> bool:
+    """Whether git ignores this file, so that no commit could ever carry it.
+
+    An `.env` or a local setting has to live in the main checkout: that is where
+    `.worktreeinclude` copies it *from*. Asked only when a denial is about to be printed,
+    so the allow path still runs no subprocess. The worktrees directory is ignored too and
+    is the exception: what sits there without a `.git` is the remains of a tree.
+
+    The path is resolved first. `node_modules/@app/shared` is ignored and, in an npm
+    workspace, is a link to tracked source.
+    """
+    path = Path(os.path.realpath(path))
+    for trees in {DEFAULT_WORKTREES_ROOT, worktrees}:
+        base = key(root / trees)
+        if key(path) == base or key(path).startswith(base + os.sep):
+            return False
+    return git(root, "check-ignore", "-q", "--", str(path)) is not None
 
 
 def counted(value: str | None) -> int:
@@ -1248,55 +1430,64 @@ def unlanded(tree: Path, branch: str, topic: str | None,
     return " and ".join(parts) if parts else None
 
 
+def held_kind(holding: str) -> str:
+    """What sort of thing is held, without the counts that change as work goes on."""
+    kinds = [name for name, words in
+             (("dirty", "uncommitted"), ("local", "on no remote"), ("pushed", "pushed to"))
+             if words in holding]
+    return "+".join(kinds)
+
+
+# First in both messages, because it is the reading `Stop` cannot rule out: the turn is
+# over and the work is not. Without it the only way out on offer was to push and merge, and
+# sessions merged before a review reported, or before the user had answered.
+PAUSING = (
+    "This is asked once. If you are stopping to ask the user something, because they want "
+    "to look first or told you not to push or merge, or because you are waiting on work "
+    "you started yourself (review agents, CI), then say in your reply what is unfinished "
+    "and where it is, and stop. What the user has asked for outranks the steps below."
+)
+
+
 def block_stop(tree: Path, branch: str, topic: str | None, holding: str,
                plan: Delivery, protected: bool = False) -> None:
+    ends_open = not plan.command and (protected or plan.stops_before_merge())
     emit(
         {
             "decision": "block",
             "reason": (
-                f"This worktree is holding {holding}. A branch that exists only on this "
-                "disk is not a delivered change — the operator is left with a directory "
-                "nobody will look in, and the next session cuts its worktree from an "
-                f"`origin/{branch}` that is missing your work.\n\n"
-                "Finish it before stopping:\n"
+                f"This worktree is holding {holding}: {shell_path(tree)}\n\n"
+                + PAUSING
+                + "\n\nIf the change is finished, deliver it:\n"
                 + plan.deliver(branch, protected)
-                + "\nThen take the worktree down:\n\n"
-                + cleanup_steps(tree, topic, plan)
-                + "\n\nIf the change is genuinely abandoned, say so plainly in your reply "
-                "and leave the worktree standing — do not delete it, and do not stash."
+                # A run that ends at the push or the open PR leaves the tree for whatever
+                # the review asks for.
+                + ("" if ends_open else
+                   "\nThen take the worktree down:\n\n" + cleanup_steps(tree, topic, plan))
+                + "\n\nIf it is abandoned, say so and leave the worktree standing."
             ),
         }
     )
 
 
 def block_stop_cleanup(tree: Path, branch: str, topic: str | None, marker: dict, plan: Delivery) -> None:
-    """Refuse to end a session sitting in a worktree whose change has already landed.
+    """Ask a session to take down a worktree whose change has already landed.
 
-    Cleanup is the half of the protocol nothing used to hold. Delivery had a hook and a
-    denial each; the teardown had a paragraph in a doc, and the failure mode is silent —
-    the change is merged, the reply is truthful, and what is left behind is a directory
-    plus a branch that the *next* session has to establish the status of before it can
-    trust either. Handing the operator the two commands is not delivering the work; they
-    only have to run them because the session that knew the answer stopped first.
+    The failure is silent without it: the change is merged, the reply is truthful, and a
+    stale checkout plus a merged branch are left for the next session to work out.
     """
     landed = marker.get("why") or "its PR merged"
     emit(
         {
             "decision": "block",
             "reason": (
-                f"This worktree recorded a merge ({landed}) and is still standing. Confirm "
-                "that against the forge before acting on it: the record is written before "
-                "the merge runs, so a merge the forge refused leaves the same one. If it "
-                "did not land, finish the change instead — do not take the tree down.\n\n"
-                "Otherwise, taking it down is part of finishing, not an errand to hand over: "
-                "a worktree with no live branch is a stale checkout, a merged branch is a "
-                "push target after the PR that reviewed it has closed, and either one left "
-                "behind costs the next session a status check before it can trust what it "
-                "is looking at.\n\n"
+                f"This worktree recorded a merge ({landed}) and is still standing. The "
+                "record is written before the merge runs, so check that it landed; if it "
+                "did not, the change still needs finishing and the tree has to stay.\n\n"
+                "This is asked once. If the user wants the tree kept, or you are stopping "
+                "to ask them something, say so with the path and stop. Otherwise take it "
+                "down:\n\n"
                 + cleanup_steps(tree, topic, plan)
-                + "\n\nIf the operator asked for this tree to stay — to look at the diff, or "
-                "to keep a dev server on it — leave it and say so plainly in your reply, "
-                "with the path. That is the one reason to stop with it standing."
             ),
         }
     )
@@ -1369,8 +1560,9 @@ def main() -> None:
 
     if event == "SessionStart":
         context = (
-            "This repository writes only from worktrees. Edits to the main "
-            "checkout are denied by a hook, including one-line ones.\n\n"
+            "This repository writes only from worktrees, because several sessions may be "
+            "working in it at once. Edits to the main checkout are denied by a hook. "
+            + SHELL_WRITES + "\n\n"
             + plan.protocol(branch)
             + "\n\n"
             + plan.base_note(branch, worktrees)
@@ -1380,6 +1572,7 @@ def main() -> None:
         # The sweep runs at SessionStart deliberately: it is the one moment nothing is in
         # flight, so a landed tree still on disk is somebody's leftovers rather than the
         # work in progress two minutes from its own merge.
+        prune_stop_records(common)
         standing, remains = sweep_spent(common)
         if standing:
             context += (
@@ -1418,23 +1611,30 @@ def main() -> None:
         return
 
     if event == "Stop":
-        if not linked:
-            return
-        if stop_blocks(common, session) >= MAX_STOP_BLOCKS:
+        # `stop_hook_active` means a Stop hook has already sent this turn back once.
+        if not linked or payload.get("stop_hook_active"):
             return
         # Spent first. A landed tree can also read as holding unlanded commits — a squash
         # merge leaves none of the branch's own commits in `origin/<branch>` — and telling
         # a session to push work it has already merged is the one wrong answer here.
         topic = branch_of(git_dir)
         marker = is_spent(common, tree_root, topic)
-        if marker:
-            stop_blocks(common, session, bump=True)
-            block_stop_cleanup(tree_root, branch, topic, marker, plan)
-            return
         protected = is_protected(branch, protected_targets(main_root))
-        holding = unlanded(tree_root, branch, topic, protected)
-        if holding:
-            stop_blocks(common, session, bump=True)
+        holding = None
+        if not marker:
+            holding = unlanded(tree_root, branch, topic, protected or plan.stops_before_merge())
+            if not holding:
+                return
+        # Keyed on the *kind* of thing held, not on how much: a count of changed files moves
+        # with every edit, and keying on it asked again at the end of every working turn.
+        head = (git(tree_root, "rev-parse", "HEAD") or "")[:8]
+        held_state = f"{tree_root.name}-{head}-{'spent' if marker else held_kind(holding)}"
+        if stop_blocks(common, session, held_state) >= MAX_STOP_BLOCKS:
+            return
+        stop_blocks(common, session, held_state, bump=True)
+        if marker:
+            block_stop_cleanup(tree_root, branch, topic, marker, plan)
+        else:
             block_stop(tree_root, branch, topic, holding, plan, protected)
         return
 
@@ -1450,6 +1650,8 @@ def main() -> None:
                 continue  # Outside this repository — not this repository's rule.
             target_root, target_git_dir, target_linked = scope
             if not target_linked:
+                if ignored(target_root, path, worktrees):
+                    continue
                 deny(reason_main_checkout("file edits are not made", branch, plan, worktrees), warn_only)
                 return
             topic = branch_of(target_git_dir)
@@ -1470,7 +1672,8 @@ def main() -> None:
         return
 
     merges_here = merge_calls(command)
-    if merges_here and is_protected(branch, protected_targets(main_root)):
+    protected = is_protected(branch, protected_targets(main_root))
+    if protected and any(what == "gh pr merge" for what, _ in merges_here):
         # Denied BEFORE anything is marked below, and the order is the whole point: a
         # denied merge never ran, so spending the worktree here would strand a live change
         # in a tree the guard then refuses to edit — the change would need a new worktree
@@ -1479,14 +1682,25 @@ def main() -> None:
         # Not gated on `linked`, unlike the marking. A merge into a shared trunk is
         # refused wherever it is typed; the main checkout is if anything the more likely
         # place for someone to try it.
-        #
-        # `land.py` is in `merges_here` too, and denying it is right: a repo with a
-        # protected target has told this hook that no session merges into it, and a
-        # session that has to reach for `land.py`'s push-and-open half can run its two
-        # commands. Denying is what makes the refusal legible — `land.py` stopping
-        # halfway with an open PR reads, to the session, like a step that did not work.
         deny(reason_protected_merge(branch), warn_only)
         return
+    def lands_nothing(what: str) -> bool:
+        """`land.py` stops before its merge step here, so it is let through and marks nothing.
+
+        Against a protected branch, or in a repository whose runs end at the push or the
+        open PR, it merges nothing and says so. It used to be denied with the rest, while
+        SKILL.md and this hook's own refusal both pointed at it as the way to push and
+        open — so the one allowlisted route was usable only by a person, and a consumer
+        wrote a companion hook to print the commands instead. Judged against the branch
+        the call actually lands into: a `CLAUDE_INTEGRATION_BRANCH=` prefix naming an
+        unprotected batch merges, and that tree must still be marked.
+        """
+        if not what.startswith("land.py"):
+            return False
+        target = what[len("land.py into "):] if what.startswith("land.py into ") else branch
+        return is_protected(target, protected_targets(main_root)) or plan.stops_before_merge()
+
+    merges_here = [(what, where) for what, where in merges_here if not lands_nothing(what)]
 
     for what, where in merges_here:
         # Recorded *before* the merge runs rather than after, because there is no
@@ -1525,7 +1739,7 @@ def main() -> None:
         if subcommand == "stash" and not (_args and _args[0] in {"list", "show"}):
             deny(reason_stash(), warn_only)
             return
-        if not target_linked and subcommand in MUTATORS:
+        if not target_linked and subcommand in MUTATORS and not harmless(subcommand, _args, branch):
             deny(reason_main_checkout(f"`git {subcommand}` does not run", branch, plan, worktrees),
                  warn_only)
             return
