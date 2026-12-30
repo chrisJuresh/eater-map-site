@@ -82,9 +82,10 @@ export class AppState {
   // Stations-within-a-walk popup, in the order they win: the last tap's, the
   // selected restaurant's, then the cursor's. Payload:
   // { lng, lat, title?, x, y, w, h, gapX, flipX, flipY, stations:[{name,minutes,lines}] }
-  hoverLines = $state(null);
-  linesPopup = $state(null);
-  selectionLines = $state(null);
+  // Raw: each is replaced whole, on every frame of a move, and never written into.
+  hoverLines = $state.raw(null);
+  linesPopup = $state.raw(null);
+  selectionLines = $state.raw(null);
   /** Turning the popup off is for the map you are looking at now, not a setting:
    *  it lives in memory only, so every load starts with the stations shown. */
   stationsPopupEnabled = $state(true);

@@ -41,6 +41,7 @@ src/
     reachCurve.js         The line on the travel time dial
     journey.js            How long it takes to get there: a search of London's rail
                           and buses, on the device, for every restaurant at once (tested)
+    inViewOrder.js        The order of the list beside the map (tested)
     service.js            TfL's line status: which lines are shut or delayed now (tested)
     river.js              Which bank of the Thames, and how far round by a bridge (tested)
     theme.js              Reads that choice for the canvas and the map; lightens
@@ -62,6 +63,8 @@ src/
                           lines
       railPacks.js        The rail network's tiles: how they are packed, and served
       firstTiles.js       Which tiles the map will open on, before there is a map
+      ahead.js            Tiles before they are needed, and something to show until they come
+      savedTiles.js       Street tiles from the downloaded map, with a connection or not
       glPainter.js        Puts 2D canvas images into the map's WebGL canvas for
                           markers.js: sprites, flat-opacity groups, patches
       fan.js              Pure geometry: which overlapping dots open into a fan
@@ -123,7 +126,12 @@ src/
 - **Nothing snaps**: anything about a dot that differs from rest (pushed aside by a
   fan, grown by selection) lives in `MarkerRenderer.motion` and
   springs to its target. Change the target and let it travel; do not write a
-  position straight to the screen.
+  position straight to the screen. The first dots fade in (`arrived`), once.
+- **A pan only shifts the dots.** They are sent to the graphics card a little beyond the
+  screen (`LOAD_MARGIN`), and drawn again somewhere else until the map has gone that far
+  (`arrange`). A pinch sends them again on every frame, from pictures drawn beforehand
+  while nothing moved (`warm`). So anything new about a dot at rest has to be in what
+  `load` reads and in the inputs `arrange` compares, or a pan will show the old one.
 - **The dots are in the map's own canvas**, as a MapLibre custom layer on top of the
   style. They were on a second canvas above it, drawn in the same frame, but a phone
   may show two canvases' frames at different moments, so the dots swam against the
@@ -249,7 +257,10 @@ src/
   layer removed so undownloaded voids show the CSS "offline" watermark),
   bounded to GB with a viewport-fit min zoom; online = Protomaps API (key is
   domain-restricted, safe in the bundle), unbounded, minZoom 2. Swap follows
-  the browser's online/offline events.
+  the browser's online/offline events. Online with the map downloaded, which is nearly
+  everyone, its tiles still come from the phone down to z14 (`map/savedTiles.js`): they are
+  the same tiles, and only closer in, and where none are saved, is the connection used.
+  Whether it is downloaded is asked before the map is made (`offline/savedMap.js`).
 - **Stations, docked on a phone**: below the 820px breakpoint the stations are one
   sideways-scrolling strip (`LinesPopup`'s `docked`, `app.stationsDocked`) on top of
   the details sheet, or above the bottom controls when nothing is selected. A pane
@@ -505,6 +516,18 @@ the build where it can. Measure on a slowed-down processor before changing any o
   offline pack (`requestOfflinePack`), which one visit is enough to download.
 - **Hashed files are kept for good** (`vercel.json`), the generated data included. Street
   tiles are kept in `eater-tiles`: drawn at once, and refreshed behind if over a day old.
+- **No bare ground while the map moves** (`map/ahead.js`). Whenever the map comes to rest,
+  the tiles round the view, those of the zooms out from it and the middle of the next two in
+  are parsed into MapLibre's own cache; a tile that is still on its way is stood in for by a
+  larger one from there, soft for a moment and never blank. A flight loads where it is going
+  as it sets off. It uses MapLibre's insides, as there is no public way: after updating
+  MapLibre, run `ahead.test.js` and try a long pan and a pinch out on a slow connection. On a
+  slow line it gives way to what is on the screen, after one coarse tile to put under it. It
+  asks Protomaps for more tiles than are looked at; `eater-tiles` keeps them, and a phone
+  set to save data loads none ahead.
+- **A move of the map does as little as it can.** Nothing may read the layout or build an
+  object per restaurant on every frame, and what the phone does not show (the list) is not
+  worked out there. The list beside the map catches up just after the map settles.
 - MapLibre does not check our style in production (`validateStyle`); `style.test.js` does.
 
 ## URL state
