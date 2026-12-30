@@ -23,6 +23,9 @@ const UPDATE_THROTTLE_MS = 60_000;
 // How long a worker that has just taken over gets to say which build it is.
 const VERSION_REPLY_MS = 2000;
 
+// How often a page asks for the offline map until it is saved.
+export const ASK_AGAIN_MS = 20_000;
+
 function noop() {}
 
 function alreadyReloaded(session, flag) {
@@ -222,23 +225,56 @@ export async function enableOfflineWorker({
  * of the page, so the question goes to the worker itself: `controller` is still null, and
  * a first visit would never start the download. A worker that takes over later, after a
  * deploy, has a new pack to fetch and is asked again.
+ *
+ * And the browser may stop a worker at any time, in the middle of a download too, without a
+ * word to the page. So the page keeps asking until it hears that the map is saved: that
+ * wakes a stopped worker, which goes on from what it has, and one that is still at it takes
+ * no notice. After a failure it waits for a connection instead, as whatever was wrong (no
+ * room, say) would only have the same megabytes downloaded again.
  */
-export function requestOfflinePack({ serviceWorker, settled }) {
+export function requestOfflinePack({ serviceWorker, settled, network = globalThis }) {
   if (!serviceWorker) return noop;
   let disposed = false;
+  let again;
   const ask = async (message) => {
     const { active } = await serviceWorker.ready;
     if (!disposed) (serviceWorker.controller ?? active)?.postMessage(message);
   };
-  const download = () => settled.then(() => ask({ type: 'get-status' })).catch(noop);
+  const askForIt = () => ask({ type: 'get-status' }).catch(noop);
+  const download = () =>
+    settled
+      .then(() => {
+        if (disposed) return;
+        clearInterval(again);
+        again = setInterval(askForIt, ASK_AGAIN_MS);
+        return askForIt();
+      })
+      .catch(noop);
+  const onMessage = ({ data }) => {
+    if (data?.type === 'precache-done' || data?.type === 'precache-error') clearInterval(again);
+  };
 
   ask({ type: 'get-status', download: false }).catch(noop);
   download();
+  serviceWorker.addEventListener('message', onMessage);
   serviceWorker.addEventListener('controllerchange', download);
+  network.addEventListener('online', download);
   return () => {
     disposed = true;
+    clearInterval(again);
+    serviceWorker.removeEventListener('message', onMessage);
     serviceWorker.removeEventListener('controllerchange', download);
+    network.removeEventListener('online', download);
   };
+}
+
+/** How the offline map stands (`app.offlineState`) once the worker has said `message`. Only
+ *  `precache-done` means that it is all there, whatever the bytes add up to. */
+export function packStateAfter(state, { type }) {
+  if (type === 'precache-done') return 'ready';
+  if (type === 'precache-progress') return 'downloading';
+  if (type === 'precache-error' || (type === 'precache-idle' && state === 'unknown')) return 'idle';
+  return state;
 }
 
 /**

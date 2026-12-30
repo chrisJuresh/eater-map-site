@@ -4,7 +4,7 @@
   import { MOBILE_LAYOUT_MAX_WIDTH, MOBILE_SEARCH_VISIBLE_RESULTS } from '$lib/constants.js';
   import { addDetails, loadDetails, loadPlaces } from '$lib/data.js';
   import { androidApp, offersAndroidApp, requestAppDownload } from '$lib/offline/android.js';
-  import { requestOfflinePack } from '$lib/offline/client.js';
+  import { packStateAfter, requestOfflinePack } from '$lib/offline/client.js';
   import { whenMapSettled } from '$lib/settled.js';
   import { geocodePlace, isArea } from '$lib/geocode.js';
   import { buildAppUrl, parseUrlState, serializeView } from '$lib/urlState.js';
@@ -82,18 +82,10 @@
     };
     const onServiceWorkerMessage = (event) => {
       const data = event.data || {};
+      app.offlineState = packStateAfter(app.offlineState, data);
       if (data.type === 'precache-progress') {
-        app.offlineState = data.loaded >= data.total && data.total > 0 ? 'ready' : 'downloading';
         app.downloadLoaded = data.loaded || 0;
         app.downloadTotal = data.total || 0;
-      } else if (data.type === 'precache-done') {
-        app.offlineState = 'ready';
-        if (data.total) {
-          app.downloadLoaded = data.total;
-          app.downloadTotal = data.total;
-        }
-      } else if (data.type === 'precache-idle') {
-        if (app.offlineState === 'unknown') app.offlineState = 'idle';
       }
     };
     const onKeyDown = (event) => {
