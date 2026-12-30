@@ -84,6 +84,16 @@ const isFamiliar = (manager) =>
   ['has', 'add'].every((name) => typeof manager._outOfViewCache?.[name] === 'function') &&
   typeof manager._inViewTiles?.getTileById === 'function';
 
+/** Do smaller tiles on the screen already make up all of this one? */
+function isMadeUp(manager, id, kept) {
+  let share = 0;
+  for (const other of Object.values(kept)) {
+    if (other.overscaledZ <= id.overscaledZ || other.scaledTo(id.overscaledZ).key !== id.key) continue;
+    if (manager._inViewTiles.getTileById(other.key)?.hasData()) share += 4 ** (id.canonical.z - other.canonical.z);
+  }
+  return share >= 1;
+}
+
 /** Have a larger tile from the cache stand in for one that is not in yet. */
 export function standIn(manager) {
   if (manager.standsIn || !isFamiliar(manager)) return;
@@ -93,7 +103,7 @@ export function standIn(manager) {
     const kept = original.call(this, wanted, zoom);
     const least = this._source.minzoom;
     for (const id of wanted) {
-      if (this._inViewTiles.getTileById(id.key)?.hasData()) continue;
+      if (this._inViewTiles.getTileById(id.key)?.hasData() || isMadeUp(this, id, kept)) continue;
       for (let z = id.overscaledZ - 1; z >= least; z--) {
         const larger = id.scaledTo(z);
         const shown = this._inViewTiles.getTileById(larger.key);
@@ -117,13 +127,15 @@ export function keepAhead(map) {
   let queue = [];
   let atOnce = AT_ONCE;
   let netAt = -Infinity;
-  const loading = new Set();
+  /** What is on its way → whose. */
+  const loading = new Map();
   let stopped = false;
   const sparing = Boolean(globalThis.navigator?.connection?.saveData);
 
   const managers = () => Object.values(map.style?.tileManagers ?? {}).filter((m) => m._source?.type === 'vector' && isFamiliar(m));
 
   function plan(when, zoom, center, [dx, dy] = [0, 0]) {
+    if (!map.style) return; // between losing the graphics context and getting it back
     atOnce = when === 'moving' ? NET_AT_ONCE : AT_ONCE;
     const { clientWidth: width, clientHeight: height } = map.getContainer();
     const world = TILE_PX * 2 ** zoom;
@@ -134,7 +146,11 @@ export function keepAhead(map) {
       const [from, to] = zoomsOf(style, manager.id);
       const minZoom = Math.max(from, manager._source.minzoom, Math.floor(map.getMinZoom()));
       const tiles = tilesAhead({ width, height, zoom, center: middle, minZoom, maxZoom: Math.min(to, map.getMaxZoom()) }, when);
-      return tiles.map((tile) => ({ manager, tile }));
+      // Past the source's last zoom several are the same tile. And no more than there is
+      // room for: the last would push out the first, the likeliest, every time over.
+      const over = (z) => Math.max(0, z - manager._source.maxzoom);
+      const each = new Map(tiles.map(([z, x, y]) => [`${z}/${x >> over(z)}/${y >> over(z)}`, { manager, tile: [z, x, y] }]));
+      return [...each.values()].slice(0, manager._outOfViewCache.max);
     });
     // A tile of each source in turn, so that streets do not come without their railways.
     queue = [];
@@ -142,7 +158,11 @@ export function keepAhead(map) {
     pump();
   }
 
+  const isCurrent = (manager) => map.style?.tileManagers?.[manager.id] === manager;
+
   function pump() {
+    // Loads for a style that has gone, as when the graphics context is lost, may never end.
+    for (const [name, manager] of loading) if (!isCurrent(manager)) loading.delete(name);
     while (!stopped && loading.size < atOnce && queue.length) start(queue.shift());
   }
 
@@ -159,19 +179,19 @@ export function keepAhead(map) {
     const have = () => manager._inViewTiles.getTileById(id.key) || manager._outOfViewCache.has(id);
     const name = `${manager.id} ${id.key}`;
     if (loading.has(name) || have() || (source.hasTile && !source.hasTile(id))) return;
-    loading.add(name);
+    loading.set(name, manager);
     const tile = new sample.constructor(id, source.tileSize * id.overscaleFactor());
     source
       .loadTile(tile)
       .then(() => {
         // The map may have wanted it meanwhile, and fetched its own, or changed style.
-        const current = !stopped && map.style?.tileManagers?.[manager.id] === manager;
-        if (current && tile.hasData() && !have()) manager._outOfViewCache.add(id, tile, tile.getExpiryTimeout());
+        if (!stopped && isCurrent(manager) && tile.hasData() && !have()) manager._outOfViewCache.add(id, tile, tile.getExpiryTimeout());
         else source.unloadTile(tile);
       })
-      .catch(() => {}) // the map asks for it itself if it is ever needed
+      .catch(() => source.unloadTile(tile)) // the map asks for it itself if it is ever needed
+      .catch(() => {})
       .finally(() => {
-        loading.delete(name);
+        if (loading.get(name) === manager) loading.delete(name);
         pump();
       });
   }

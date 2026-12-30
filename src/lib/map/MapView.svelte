@@ -91,9 +91,9 @@
       homeViewApplied = true;
       mapWasInteractedWith = true;
     }
-    // Tiles are laid out off the page's thread, on one worker unless told otherwise: with
-    // two, a screenful is ready sooner. Phones with few cores have none to spare.
-    if (navigator.hardwareConcurrency >= 4) maplibregl.setWorkerCount(2);
+    // Tiles are laid out off the page's thread, outside Safari on one worker unless told
+    // otherwise: with two, a screenful is ready sooner. Few cores have none to spare.
+    if (navigator.hardwareConcurrency >= 4) maplibregl.setWorkerCount(Math.max(2, maplibregl.getWorkerCount()));
     map = new maplibregl.Map({
       container: mapEl,
       style: startOnline ? buildOnlineStyle(app.dark) : buildLocalStyle(app.dark),
@@ -108,7 +108,7 @@
       dragRotate: false,
       pitchWithRotate: false,
       renderWorldCopies: false,
-      maxTileCacheZoomLevels: navigator.deviceMemory < 4 ? 6 : 10, // room for what `ahead` loads
+      maxTileCacheZoomLevels: navigator.deviceMemory < 4 ? 6 : 8, // room for what `ahead` loads
       validateStyle: import.meta.env.DEV // slow on a phone, and ours never vary (style.test.js checks them)
     });
     map.touchZoomRotate.disableRotation();
@@ -538,14 +538,19 @@
   // easeTo, not jumpTo, for the instant case: only the animated moves take an
   // `offset`, and a zero duration makes easeTo one of them. flyTo turns itself into a
   // jumpTo for anyone who asked for less motion, which left the dot under the sheet.
+  // A jump asks for its tiles on the very next frame: loaded ahead, they would come twice.
+  const lessMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   function glide(camera, instant = false) {
-    ahead?.expect(camera);
-    if (instant || window.matchMedia('(prefers-reduced-motion: reduce)').matches) map.easeTo({ ...camera, duration: 0 });
-    else map.flyTo(camera);
+    if (instant || lessMotion()) map.easeTo({ ...camera, duration: 0 });
+    else {
+      ahead?.expect(camera);
+      map.flyTo(camera);
+    }
   }
 
   function fit(bounds, options) {
-    ahead?.expect(map.cameraForBounds(bounds, options));
+    if (!lessMotion()) ahead?.expect(map.cameraForBounds(bounds, options));
     map.fitBounds(bounds, options);
   }
 
@@ -572,7 +577,7 @@
       }
     }
     const camera = { center: [Number(place.lon), Number(place.lat)], zoom: 16 };
-    ahead?.expect(camera);
+    if (!lessMotion()) ahead?.expect(camera);
     map.flyTo(camera);
   }
 

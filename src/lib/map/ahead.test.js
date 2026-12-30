@@ -71,7 +71,7 @@ function manager({ minzoom = 0, maxzoom = 15 } = {}) {
       unloadTile: vi.fn()
     },
     _inViewTiles: { getTileById: (key) => shown.get(key), getAllTiles: () => [...shown.values()] },
-    _outOfViewCache: { has: (id) => cached.has(id.key), add: (id, tile) => cached.set(id.key, tile) },
+    _outOfViewCache: { max: 100, has: (id) => cached.has(id.key), add: (id, tile) => cached.set(id.key, tile) },
     _addTile(id) {
       const tile = cached.get(id.key) ?? new Tile(id);
       cached.delete(id.key);
@@ -114,6 +114,23 @@ describe('standing in for a tile that is not in yet', () => {
     m.shown.get(wanted.key).loaded = true;
     held(m, wanted.scaledTo(12));
     expect(Object.keys(m._updateRetainedTiles([wanted], 13))).toEqual([wanted.key]);
+  });
+
+  it('is not needed where smaller ones already make up the tile', () => {
+    const children = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([dx, dy]) => new TileID(14, 0, 14, 2 * 4092 + dx, 2 * 2723 + dy));
+    const count = (shown) => {
+      const m = manager();
+      const plain = m._updateRetainedTiles;
+      m._updateRetainedTiles = function (...args) {
+        for (const id of shown) this._addTile(id).loaded = true;
+        return Object.assign(plain.apply(this, args), Object.fromEntries(shown.map((id) => [id.key, id])));
+      };
+      standIn(m);
+      held(m, wanted.scaledTo(12));
+      return Object.keys(m._updateRetainedTiles([wanted], 13)).includes(wanted.scaledTo(12).key);
+    };
+    expect(count(children)).toBe(false);
+    expect(count(children.slice(1))).toBe(true);
   });
 
   it('leaves alone a MapLibre it does not know', () => {
@@ -197,6 +214,37 @@ describe('loading ahead', () => {
       expect(tileID.overscaledZ).toBe(17);
       expect(tileID.canonical.z).toBe(15);
     }
+  });
+
+  it('starts again after the graphics context is lost with loads under way', async () => {
+    const { world, map, on } = setup();
+    world._source.loadTile = vi.fn(() => new Promise(() => {})); // never heard of again
+    on.idle();
+    expect(world._source.loadTile).toHaveBeenCalledTimes(3);
+    map.style = null;
+    expect(() => on.move()).not.toThrow();
+    const fresh = manager();
+    fresh._addTile(new TileID(13, 0, 13, 4092, 2723)).loaded = true;
+    map.style = { tileManagers: { world: fresh }, _layers: { roads: { source: 'world' } } };
+    on.idle();
+    await vi.waitFor(() => expect(fresh.cached.size).toBeGreaterThan(20));
+  });
+
+  it('loads no more than there is room for', async () => {
+    const { world, on } = setup();
+    world._outOfViewCache.max = 12;
+    on.idle();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(world._source.loadTile.mock.calls.length).toBeLessThanOrEqual(12);
+    expect(world._source.loadTile.mock.calls.length).toBeGreaterThan(8);
+    expect(world._source.loadTile.mock.calls[0][0].tileID.overscaledZ).toBe(12); // the likeliest are among them
+  });
+
+  it('lets go of a tile that did not load', async () => {
+    const { world, ahead } = setup();
+    world._source.loadTile = vi.fn(async () => Promise.reject(new Error('offline')));
+    ahead.expect({ center: [-0.126, 51.513], zoom: 13.4 });
+    await vi.waitFor(() => expect(world._source.unloadTile).toHaveBeenCalled());
   });
 
   it('gives back a tile that the map has fetched for itself meanwhile', async () => {

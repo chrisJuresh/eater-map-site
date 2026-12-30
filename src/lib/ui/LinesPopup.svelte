@@ -177,7 +177,9 @@
       data-root={rootKey}
       transition:fade|global={{ duration: POPUP_FADE_MS }}
       bind:this={el}
-      style={`transform: translate(${onPixel(popup.x + (popup.flipX ? -gapX : gapX) + nudge.x)}px, ${onPixel(popup.y + (popup.flipY ? -POPUP_GAP : POPUP_GAP) + nudge.y)}px) translate(${popup.flipX ? '-100%' : '0px'}, ${popup.flipY ? '-100%' : '0px'});`}
+      class:flip-x={popup.flipX}
+      class:flip-y={popup.flipY}
+      style={`transform: translate(${onPixel((popup.flipX ? popup.x - popup.w - gapX : popup.x + gapX) + nudge.x)}px, ${onPixel((popup.flipY ? popup.y - popup.h - POPUP_GAP : popup.y + POPUP_GAP) + nudge.y)}px);`}
       aria-hidden="true"
     >
       {#if popup.title}
@@ -198,8 +200,7 @@
   .lines-popup {
     position: absolute;
     /* Moved by its transform alone, so that riding the map lays nothing out again. */
-    left: 0;
-    top: 0;
+    inset: 0 auto auto 0;
     /* Map furniture, not chrome: one step above the markers it hangs off and
        below every control on the map (attribution 8, the corner controls 9, the
        top bar 10, the search results 12, the details sheet 30). The pane is
@@ -232,6 +233,18 @@
     font-size: 13px;
     font-weight: 500;
     color: var(--label);
+  }
+
+  /* Opening the other way it hangs from the far edge, so that its own size, which is seldom
+     a whole number, does not put it between pixels. */
+  .lines-popup.flip-x {
+    left: auto;
+    right: 0;
+  }
+
+  .lines-popup.flip-y {
+    top: auto;
+    bottom: 0;
   }
 
   /* The strip. Chrome rather than map furniture: it takes its own touches (it
