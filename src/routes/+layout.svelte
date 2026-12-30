@@ -4,6 +4,7 @@
   import { dev, version } from '$app/environment';
   import { injectAnalytics } from '@vercel/analytics/sveltekit';
   import { injectSpeedInsights } from '@vercel/speed-insights/sveltekit';
+  import { androidApp, joinAndroidApp } from '$lib/offline/android.js';
   import { setupOfflineWorker } from '$lib/offline/client.js';
   import { whenMapSettled } from '$lib/settled.js';
 
@@ -13,6 +14,8 @@
   injectSpeedInsights();
 
   onMount(() => {
+    joinAndroidApp({ navigator, document, MutationObserver });
+
     let dispose = () => {};
     let unmounted = false;
 
@@ -29,12 +32,13 @@
     // registration is disabled in svelte.config.js. In dev this actively removes
     // any worker left over from a production build served on the same port,
     // which would otherwise keep answering with its stale cached build.
+    // The same in the Android app, which keeps the map itself: two copies would be 160 MB.
     // After the map: installing downloads the app a second time, into the cache.
     const setup = (dev ? Promise.resolve() : whenMapSettled).then(() =>
       unmounted
         ? { dispose }
         : setupOfflineWorker({
-            dev,
+            dev: dev || Boolean(androidApp),
             version,
             serviceWorker: 'serviceWorker' in navigator ? navigator.serviceWorker : undefined,
             cacheStorage: typeof caches !== 'undefined' ? caches : undefined,

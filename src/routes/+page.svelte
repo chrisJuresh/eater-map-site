@@ -3,6 +3,7 @@
   import { pushState, replaceState } from '$app/navigation';
   import { MOBILE_LAYOUT_MAX_WIDTH, MOBILE_SEARCH_VISIBLE_RESULTS } from '$lib/constants.js';
   import { addDetails, loadDetails, loadPlaces } from '$lib/data.js';
+  import { androidApp, requestAppDownload } from '$lib/offline/android.js';
   import { requestOfflinePack } from '$lib/offline/client.js';
   import { whenMapSettled } from '$lib/settled.js';
   import { geocodePlace, isArea } from '$lib/geocode.js';
@@ -61,7 +62,8 @@
     app.mobileLayout = mobileLayoutQuery?.matches ?? false;
     app.isAndroid = /Android/i.test(navigator.userAgent || '');
     app.isIos = /iPad|iPhone|iPod/i.test(navigator.userAgent || '') && !window.MSStream;
-    app.isStandalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+    app.isStandalone =
+      window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true || Boolean(androidApp);
     app.online = navigator.onLine;
   }
 
@@ -115,9 +117,10 @@
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('popstate', onPopState);
     let stopAskingForPack = () => {};
-    if ('serviceWorker' in navigator) {
+    // The offline map is ~85 MB. Started now, it would be competing with this one.
+    if (androidApp) requestAppDownload({ settled: whenMapSettled });
+    else if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
-      // The offline map is ~85 MB. Started now, it would be competing with this one.
       stopAskingForPack = requestOfflinePack({ serviceWorker: navigator.serviceWorker, settled: whenMapSettled });
     }
 
