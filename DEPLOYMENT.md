@@ -56,6 +56,8 @@ Production deployment:
 - Custom domain: `https://eater.chrisj.uk`
 - Development branch: `https://dev.eater.chrisj.uk` and `https://eater.dev.chrisj.uk` (both serve the latest `development` deployment, behind Vercel Authentication)
 
+**Before a release that changes the Android app** (`android/`, or the site's icon), send the new version with `python android/build.py --send`. Phones update themselves from the site, and the live site does not build without it: see `android/README.md`.
+
 GitHub is connected to Vercel, so pushes to `main` should create deployments automatically. Manual redeploy from the repository root (on the Hobby plan the Vercel CLI refuses more than 100 MB of source files, and the repository is about 98 MB):
 
 ```powershell
