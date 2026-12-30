@@ -109,7 +109,7 @@
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('popstate', onPopState);
     let stopAskingForPack = () => {};
-    // The offline map is ~85 MB. Started now, it would be competing with this one.
+    // The offline map is ~108 MB. Started now, it would be competing with this one.
     if (androidApp) requestAppDownload({ settled: whenMapSettled });
     else if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
