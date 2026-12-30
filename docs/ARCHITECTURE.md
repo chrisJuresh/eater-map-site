@@ -474,7 +474,8 @@ src/
 - **The Android app to download** (`/eater-map.apk`): built and signed on the owner's
   computer, kept in the private data repo, and added to the site after the build
   (`scripts/android-app.mjs`), so it is in nobody's offline copy. `offersAndroidApp`
-  decides who sees it in `InstallHelp`. How to send a new one: `android/README.md`.
+  decides who sees it in `InstallHelp`. It updates itself from there. Whatever changes the app needs a new
+  version sent before a release, or the build fails: `android/README.md`.
 - **Updates**: `src/lib/offline/client.js` is the single registration owner
   (SvelteKit's automatic registration is off — see `svelte.config.js`). It
   registers with `updateViaCache: 'none'`, promotes any waiting worker, and

@@ -10,6 +10,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -42,6 +43,9 @@ import java.util.regex.Pattern;
 
 /** The site's own page in a window. What it asks for is answered from the phone where that is kept. */
 public final class Shell extends Activity {
+    /** To be started with this is to install the later version that is here. */
+    static final String INSTALL = "uk.chrisj.eater.INSTALL";
+
     private static final int WHERE = 0; // what may be asked for
     private static final int NOTICES = 1;
     private static final String[][] PERMISSIONS = {
@@ -100,6 +104,20 @@ public final class Shell extends Activity {
         web.setWebChromeClient(new Chrome());
         web.setWebViewClient(new Client());
         if (saved == null || web.restoreState(saved) == null) web.loadUrl(Built.ORIGIN + "/");
+        if (saved == null) install(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        install(intent);
+    }
+
+    private void install(Intent intent) {
+        if (!INSTALL.equals(intent.getAction())) return;
+        app.install(question -> runOnUiThread(() -> {
+            if (!isDestroyed()) startActivity(question);
+        }));
     }
 
     @Override
@@ -113,6 +131,7 @@ public final class Shell extends Activity {
     protected void onStart() {
         super.onStart();
         visible = true;
+        app.shown(true);
         app.notifications().cancel(App.TOLD);
         if (gone) {
             recreate();
@@ -132,6 +151,7 @@ public final class Shell extends Activity {
     @Override
     protected void onStop() {
         visible = false;
+        app.shown(false);
         web.onPause();
         super.onStop();
     }
@@ -340,6 +360,19 @@ public final class Shell extends Activity {
         @JavascriptInterface
         public int version() {
             return Built.VERSION;
+        }
+
+        /** Whether a later version of the app installs itself. */
+        @JavascriptInterface
+        public boolean updates() {
+            return app.updates();
+        }
+
+        /** Android's own page, on which that is allowed. */
+        @JavascriptInterface
+        public void allow() {
+            runOnUiThread(() -> startActivity(
+                    new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))));
         }
 
         @JavascriptInterface
