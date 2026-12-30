@@ -15,6 +15,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.text.format.Formatter;
+import android.util.Log;
 import java.io.File;
 import java.io.IOException;
 import java.util.concurrent.ExecutionException;
@@ -25,6 +26,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 
 /** What the window and the downloads share: what is kept, when to fetch, and the notifications. */
 public final class App extends Application {
@@ -32,17 +34,23 @@ public final class App extends Application {
     static final int LOOK = 2;
     static final int REST = 3;
     static final int TOLD = 4;
+    static final int UPDATE = 5; // the last two jobs look for a later version of the app, the second soon after it was closed
+    static final int SOON = 6;
+    static final int LATER = 7; // the notification that there is one
     private static final String CHANNEL = "keeping";
     private static final long SPARE = 500_000_000; // bytes left free, near what Android calls a full phone
     private static final long HERE = 10_000_000; // bytes fetched with no more ado while the app is open
     private static final int PATIENCE = 60_000; // ms
     private static final long PAUSE = 5_000; // ms
     private static final long EVERY = 6 * 60 * 60_000L; // ms between looks for a new build with the app closed
+    private static final long CLOSED = 15 * 60_000L; // ms after which nobody is likely to be coming straight back
     private static final long NOTED = 1_000; // ms between saying how far it is
     private static final int PAGE_PATIENCE = 1_200; // ms, as `NAVIGATION_TIMEOUT_MS` in the site's cache-policy.js
 
     private final ExecutorService aside = Executors.newCachedThreadPool();
+    private final ReentrantLock updating = new ReentrantLock(); // taken before `running`
     private final ReentrantLock running = new ReentrantLock();
+    private volatile boolean shown; // that the app is on the screen
     private FutureTask<Kept> reading;
     private File root;
     private SharedPreferences notes;
@@ -59,7 +67,7 @@ public final class App extends Application {
         root.mkdirs();
         reading = new FutureTask<>(() -> new Kept(root));
         aside.execute(reading);
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "Saving the map", NotificationManager.IMPORTANCE_LOW);
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "The map and updates", NotificationManager.IMPORTANCE_LOW);
         channel.setShowBadge(false);
         notifications().createNotificationChannel(channel);
     }
@@ -106,9 +114,7 @@ public final class App extends Application {
     }
 
     private void look(Runnable ask) {
-        if (jobs().getPendingJob(LOOK) == null) {
-            jobs().schedule(job(LOOK).setPeriodic(EVERY).setRequiresBatteryNotLow(true).build());
-        }
+        everySoOften();
         if (running.isLocked()) return; // it is being seen to
         Network network = connectivity().getActiveNetwork();
         Keeper.End end = free(network) ? run(network, HERE, false) : Keeper.End.WIFI;
@@ -117,6 +123,13 @@ public final class App extends Application {
         if (end != Keeper.End.MORE && notes.getBoolean("kept", false)) return;
         later();
         ask.run();
+    }
+
+    /** Looks for a new build of the site, and for a later version of the app, with the app closed. */
+    private void everySoOften() {
+        for (int id : new int[] {LOOK, UPDATE}) {
+            if (jobs().getPendingJob(id) == null) jobs().schedule(job(id).setPeriodic(EVERY).setRequiresBatteryNotLow(true).build());
+        }
     }
 
     /** Has the system go on with it, whether or not the app is open. It has to be asked while it is. Asked
@@ -153,13 +166,8 @@ public final class App extends Application {
         if (!running.tryLock()) return null;
         try {
             Halt mine = halt = new Halt();
-            Site site = new Site(Built.ORIGIN, PATIENCE, url -> {
-                // By that network and no other, so that nothing goes over mobile data when Wi-Fi is lost.
-                if (!free(network)) throw new Site.NoWifi();
-                return network.openConnection(url);
-            });
             Keeper.End end = new Keeper(kept(), root, SPARE, PAUSE)
-                    .run(most, site, mine, (done, total) -> far(done, total, noticed && !mine.halted()));
+                    .run(most, site(network), mine, (done, total) -> far(done, total, noticed && !mine.halted()));
             if (end == Keeper.End.KEPT) notes.edit().putBoolean("kept", true).remove("told").apply();
             return end;
         } finally {
@@ -167,9 +175,99 @@ public final class App extends Application {
         }
     }
 
+    /** The site, by that network and no other, so that nothing goes over mobile data when Wi-Fi is lost. */
+    private Site site(Network network) {
+        return new Site(Built.ORIGIN, PATIENCE, url -> {
+            if (!free(network)) throw new Site.NoWifi();
+            return network.openConnection(url);
+        });
+    }
+
     /** Ends what is being fetched. It is gone on with where it stopped. */
     void stop() {
         halt.now();
+    }
+
+    // --- a later version of the app --------------------------------------------
+
+    /** Whether Android lets the app install one with nobody asked. The owner of the phone allows it once. */
+    boolean updates() {
+        return getPackageManager().canRequestPackageInstalls();
+    }
+
+    void shown(boolean shown) {
+        this.shown = shown;
+        if (shown) jobs().cancel(SOON);
+        else soon();
+    }
+
+    /** Looks for one once the app has been closed for a while. */
+    void soon() {
+        jobs().schedule(job(SOON).setMinimumLatency(CLOSED).build());
+    }
+
+    /** Fetches one, if the site has it, and installs it, unless the app is in use. */
+    void update(Network network) {
+        if (shown || !updating.tryLock()) return;
+        try {
+            Update later = new Update(this);
+            if (!later.take(site(network).get(Update.FILE, new Halt()))) return;
+            if (!running.tryLock()) {
+                soon(); // the map is being fetched, or only looked for
+                return;
+            }
+            try {
+                if (later.install(() -> !shown) != null) notifications().notify(LATER, newer());
+            } finally {
+                running.unlock();
+            }
+        } catch (IOException none) {
+            Log.i("eater", "no update: " + none); // or no Wi-Fi, or Android refused it: it is looked for again
+        } finally {
+            updating.unlock();
+        }
+    }
+
+    /** Installs the one that is here, as somebody has asked for it. `ask` is given Android's own question. */
+    void install(Consumer<Intent> ask) {
+        new Thread(() -> {
+            updating.lock();
+            try {
+                Update later = new Update(this);
+                if (!later.here()) return;
+                stop();
+                running.lock();
+                try {
+                    Intent question = later.install(() -> true);
+                    if (question != null) ask.accept(question);
+                } finally {
+                    running.unlock();
+                }
+            } catch (IOException refused) {
+                Log.w("eater", refused);
+            } finally {
+                updating.unlock();
+            }
+            if (!notes.getBoolean("kept", false)) later(); // the download that was stopped
+        }, "install").start();
+    }
+
+    /** This is the later one. A download that was under way goes on, and so does looking for the next. */
+    void updated() {
+        new Update(this).drop();
+        notifications().cancel(LATER);
+        everySoOften();
+        if (!notes.getBoolean("kept", false)) jobs().schedule(job(REST).build());
+    }
+
+    /** It leads to `install`, by way of the window, as Android asks nothing of somebody who is not looking. */
+    private Notification newer() {
+        Intent install = new Intent(Shell.INSTALL, null, this, Shell.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return notification("There is a newer version of this app", "Tap to install it.")
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(this, 0, install, PendingIntent.FLAG_IMMUTABLE))
+                .build();
     }
 
     // --- notifications ---------------------------------------------------------

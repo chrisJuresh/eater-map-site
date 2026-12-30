@@ -33,6 +33,16 @@ export function hasNewerApp({ app = androidApp, offered = OFFERED } = {}) {
   return Boolean(app) && offered > (app.version?.() ?? 1);
 }
 
+/** What there is to tap in the app for its updates: 'allow', for it to install them itself, which Android wants
+ * allowed once, or 'newer', where it is too old for that. In one that does it all by itself, null. */
+export function appUpdates({ app = androidApp, offered = OFFERED } = {}) {
+  if (app?.updates) return app.updates() ? null : 'allow';
+  return hasNewerApp({ app, offered }) ? 'newer' : null;
+}
+
+/** Opens Android's page on which that is allowed. */
+export const allowAppUpdates = ({ app = androidApp } = {}) => app.allow();
+
 /** The download from inside the app, which does none itself: the phone's browser is given it. */
 export const newerAppLink = ({ host }) => `intent://${host}${APK}#Intent;scheme=https;end`;
 
