@@ -64,6 +64,7 @@ src/
       railPacks.js        The rail network's tiles: how they are packed, and served
       firstTiles.js       Which tiles the map will open on, before there is a map
       ahead.js            Tiles before they are needed, and something to show until they come
+      savedTiles.js       Street tiles from the downloaded map, with a connection or not
       glPainter.js        Puts 2D canvas images into the map's WebGL canvas for
                           markers.js: sprites, flat-opacity groups, patches
       fan.js              Pure geometry: which overlapping dots open into a fan
@@ -256,7 +257,10 @@ src/
   layer removed so undownloaded voids show the CSS "offline" watermark),
   bounded to GB with a viewport-fit min zoom; online = Protomaps API (key is
   domain-restricted, safe in the bundle), unbounded, minZoom 2. Swap follows
-  the browser's online/offline events.
+  the browser's online/offline events. Online with the map downloaded, which is nearly
+  everyone, its tiles still come from the phone down to z14 (`map/savedTiles.js`): they are
+  the same tiles, and only closer in, and where none are saved, is the connection used.
+  Whether it is downloaded is asked before the map is made (`offline/savedMap.js`).
 - **Stations, docked on a phone**: below the 820px breakpoint the stations are one
   sideways-scrolling strip (`LinesPopup`'s `docked`, `app.stationsDocked`) on top of
   the details sheet, or above the bottom controls when nothing is selected. A pane
@@ -517,7 +521,8 @@ the build where it can. Measure on a slowed-down processor before changing any o
   are parsed into MapLibre's own cache; a tile that is still on its way is stood in for by a
   larger one from there, soft for a moment and never blank. A flight loads where it is going
   as it sets off. It uses MapLibre's insides, as there is no public way: after updating
-  MapLibre, run `ahead.test.js` and try a long pan and a pinch out on a slow connection. It
+  MapLibre, run `ahead.test.js` and try a long pan and a pinch out on a slow connection. On a
+  slow line it gives way to what is on the screen, after one coarse tile to put under it. It
   asks Protomaps for more tiles than are looked at; `eater-tiles` keeps them, and a phone
   set to save data loads none ahead.
 - **A move of the map does as little as it can.** Nothing may read the layout or build an

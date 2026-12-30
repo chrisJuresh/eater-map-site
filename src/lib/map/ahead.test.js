@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keepAhead, standIn, tilesAhead } from './ahead.js';
 import { mercator, tilesInView } from './firstTiles.js';
 
@@ -62,13 +62,15 @@ function manager({ minzoom = 0, maxzoom = 15 } = {}) {
     id: 'world',
     shown,
     cached,
+    loaded: () => true,
     _source: {
       type: 'vector',
       minzoom,
       maxzoom,
       tileSize: 512,
       loadTile: vi.fn(async (tile) => void (tile.loaded = true)),
-      unloadTile: vi.fn()
+      unloadTile: vi.fn(),
+      abortTile: vi.fn(async () => {})
     },
     _inViewTiles: { getTileById: (key) => shown.get(key), getAllTiles: () => [...shown.values()] },
     _outOfViewCache: { max: 100, has: (id) => cached.has(id.key), add: (id, tile) => cached.set(id.key, tile) },
@@ -90,6 +92,17 @@ it('is a coarse picture of all round while the map moves', () => {
   expect(new Set(net.map(([z]) => z))).toEqual(new Set([11, 9]));
   expect(net.length).toBeLessThan(20);
   for (const tile of names(tilesInView(phone, { ...phone, zoom: 11.4 }))) expect(names(net)).toContain(tile);
+});
+
+it('has the saved tiles behind closer ones there first', () => {
+  const near = { ...phone, zoom: 16.2, savedTo: 14 };
+  const under = names(tilesInView(phone, near, 14));
+  for (const when of ['still', 'moving', 'arriving']) {
+    const tiles = tilesAhead(near, when);
+    expect(tiles[0][0]).toBe(14);
+    for (const tile of under) expect(names(tiles)).toContain(tile);
+  }
+  expect(tilesAhead({ ...phone, savedTo: 14 })).toEqual(tilesAhead(phone)); // no closer than them
 });
 
 describe('standing in for a tile that is not in yet', () => {
@@ -141,7 +154,7 @@ describe('standing in for a tile that is not in yet', () => {
 });
 
 describe('loading ahead', () => {
-  function setup(options) {
+  function setup(options, savedTo) {
     const world = manager(options);
     const first = new TileID(13, 0, 13, 4092, 2723);
     world._addTile(first).loaded = true;
@@ -157,7 +170,7 @@ describe('loading ahead', () => {
       on: (name, run) => (on[name] = run),
       off: vi.fn()
     };
-    return { world, map, on, ahead: keepAhead(map) };
+    return { world, map, on, ahead: keepAhead(map, { saved: (_, z) => z <= (savedTo ?? -1) }) };
   }
 
   it('fills the cache once the map is still, and touches nothing on the screen', async () => {
@@ -182,8 +195,13 @@ describe('loading ahead', () => {
   });
 
   it('loads a coarse picture a little at a time while the map moves', async () => {
-    const { world, on } = setup();
+    const { world, map, on } = setup();
+    on.move();
+    expect(world._source.loadTile).not.toHaveBeenCalled(); // before the first view is in
+    map.isMoving = () => true;
+    on.idle();
     on.movestart({ originalEvent: {} });
+    await new Promise((r) => setTimeout(r, 260)); // looks again only so often
     on.move();
     expect(world._source.loadTile).toHaveBeenCalledTimes(2);
     on.move(); // the very next frame
@@ -228,6 +246,100 @@ describe('loading ahead', () => {
     map.style = { tileManagers: { world: fresh }, _layers: { roads: { source: 'world' } } };
     on.idle();
     await vi.waitFor(() => expect(fresh.cached.size).toBeGreaterThan(20));
+  });
+
+  describe('on a slow line', () => {
+    const later = (ms) => vi.spyOn(performance, 'now').mockImplementation(() => ms);
+    afterEach(() => vi.restoreAllMocks());
+
+    it('loads one at a time, and gives way as soon as the map moves', async () => {
+      later(1000);
+      const { world, on } = setup();
+      const waiting = [];
+      // One that is called off never ends, as in MapLibre.
+      world._source.loadTile = vi.fn((tile) => new Promise((resolve) => waiting.push(() => tile.aborted || resolve((tile.loaded = true)))));
+      on.idle();
+      expect(waiting.length).toBe(3); // nobody knows yet
+      later(4000);
+      waiting.splice(0).forEach((arrive) => arrive());
+      await vi.waitFor(() => expect(waiting.length).toBe(1));
+      later(8000);
+      on.movestart({ originalEvent: {} });
+      expect(world._source.abortTile).toHaveBeenCalledOnce();
+      waiting.splice(0).forEach((arrive) => arrive());
+      await new Promise((r) => setTimeout(r, 20));
+      on.move();
+      expect(waiting.length).toBe(0);
+      expect(world.cached.size).toBe(3);
+      expect(world._source.unloadTile).toHaveBeenCalledOnce();
+      on.idle(); // and it does not stand in the way of the rest
+      expect(waiting.length).toBe(1);
+    });
+
+    it('goes on loading what is on the phone, moving or not', async () => {
+      later(1000);
+      const { world, map, on } = setup({}, 14);
+      const slowly = vi.fn(() => new Promise(() => {}));
+      const atOnce = world._source.loadTile;
+      world._source.loadTile = vi.fn((tile) => (tile.tileID.canonical.z > 14 ? slowly(tile) : atOnce(tile)));
+      map.getZoom = () => 16.2;
+      on.render(); // the first view, long before it is all in
+      await vi.waitFor(() => expect(world.cached.size).toBeGreaterThan(0));
+      expect([...world.cached.values()].every(({ tileID }) => tileID.canonical.z === 14)).toBe(true);
+      const before = world.cached.size;
+      later(9000);
+      on.movestart({ originalEvent: {} });
+      slowly.mockClear();
+      map.getCenter = () => ({ lng: 0.1, lat: 51.4 });
+      on.move();
+      await vi.waitFor(() => expect(world.cached.size).toBeGreaterThan(before + 1));
+      expect(slowly).not.toHaveBeenCalled();
+    });
+
+    it('lays something coarse under a first view that is not coming', async () => {
+      vi.useFakeTimers();
+      try {
+        const { world, map, on } = setup();
+        const held = () => [...world.cached.values()].map(({ tileID: { canonical: c } }) => [c.z, c.x, c.y]);
+        world.loaded = () => false;
+        on.render();
+        on.movestart({ originalEvent: {} }); // nobody waits that long
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(held()).toEqual([[6, 31, 21]]);
+        map.getCenter = () => ({ lng: 0.3, lat: 51.4 }); // past Greenwich, where the next one begins
+        on.moveend({});
+        await vi.advanceTimersByTimeAsync(400);
+        expect(held()).toEqual([[6, 31, 21], [6, 32, 21]]);
+        const quick = setup();
+        quick.on.render();
+        quick.map.isMoving = () => true; // so that nothing else is loaded
+        quick.on.idle();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(quick.world.cached.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('shows the country from the phone where the streets are not on it', async () => {
+      const { world, map, on } = setup({}, 9);
+      world._source.loadTile = vi.fn(async (tile) => {
+        if (tile.tileID.canonical.z > 9) await new Promise(() => {});
+        tile.loaded = true;
+      });
+      map.getZoom = () => 13.4;
+      on.render();
+      await vi.waitFor(() => expect(world.cached.size).toBeGreaterThan(0));
+      expect([...world.cached.values()].every(({ tileID }) => tileID.canonical.z === 9)).toBe(true);
+    });
+
+    it('has the map look again when the tile it was missing comes', async () => {
+      const { world, map, on } = setup({}, 14);
+      map._update = vi.fn();
+      world.loaded = () => false;
+      on.render();
+      await vi.waitFor(() => expect(map._update).toHaveBeenCalled());
+    });
   });
 
   it('loads no more than there is room for', async () => {

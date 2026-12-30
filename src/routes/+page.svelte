@@ -5,6 +5,7 @@
   import { addDetails, loadDetails, loadPlaces } from '$lib/data.js';
   import { androidApp, offersAndroidApp, requestAppDownload } from '$lib/offline/android.js';
   import { packStateAfter, requestOfflinePack } from '$lib/offline/client.js';
+  import { savedMap } from '$lib/offline/savedMap.js';
   import { whenMapSettled } from '$lib/settled.js';
   import { geocodePlace, isArea } from '$lib/geocode.js';
   import { buildAppUrl, parseUrlState, serializeView } from '$lib/urlState.js';
@@ -29,6 +30,7 @@
   // screen, or they would wait for it (the page asks for the file early: preload.mjs).
   let MapView = $state.raw(null);
   let mapView = $state.raw();
+  let mapSaved = false; // is the whole map on this phone?
   let mapCode = null;
   const loadMap = () =>
     (mapCode ??= (async () => {
@@ -36,7 +38,9 @@
         requestAnimationFrame(() => setTimeout(resolve));
         setTimeout(resolve, 200); // no frames are drawn in a tab opened in the background
       });
-      MapView = (await import('$lib/map/MapView.svelte')).default;
+      const [code, saved] = await Promise.all([import('$lib/map/MapView.svelte'), savedMap()]);
+      mapSaved = saved;
+      MapView = code.default;
       await settled();
     })().catch((error) => {
       mapCode = null; // so that trying again does
@@ -417,7 +421,7 @@
     class:offline={!app.online}
     style={`--topbar-height: ${app.topbarHeight}px; --mobile-search-visible-results: ${MOBILE_SEARCH_VISIBLE_RESULTS};`}
   >
-    {#if MapView}<MapView bind:this={mapView} {app} initialView={urlState.view} {onViewChange} {onUserMove} />{/if}
+    {#if MapView}<MapView bind:this={mapView} {app} initialView={urlState.view} saved={mapSaved} {onViewChange} {onUserMove} />{/if}
 
     {#if app.loading}
       <div class="state-pill" role="status"><span class="spinner" aria-hidden="true"></span>Loading restaurants</div>

@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import maplibregl from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
-  import { Protocol } from 'pmtiles';
+  import { PMTiles, Protocol } from 'pmtiles';
   import {
     BOTTOM_CONTROLS,
     GB_FIT_BOUNDS,
@@ -28,18 +28,21 @@
   import { createHoverIntent } from './hoverIntent.js';
   import { MarkerRenderer } from './markers.js';
   import { railProtocol } from './railPacks.js';
+  import { coverage, streetProtocol } from './savedTiles.js';
   import { assetUrl } from '../assets.js';
   import { androidApp } from '../offline/android.js';
+  import { ARCHIVES } from '../offline/savedMap.js';
   import { mapSettled } from '../settled.js';
   import { loadStations, stationsNow, stationsWithin } from '../stations.js';
 
   /**
    * @type {{ app: import('../state.svelte.js').AppState,
    *          initialView?: {zoom:number,lat:number,lon:number} | null,
+   *          saved?: boolean, // whether the whole map is on this phone
    *          onViewChange?: (view: {zoom:number,lat:number,lon:number}) => void,
    *          onUserMove?: () => void }}
    */
-  let { app, initialView = null, onViewChange, onUserMove } = $props();
+  let { app, initialView = null, saved = false, onViewChange, onUserMove } = $props();
 
   const HOME_BOUNDS = [
     [LONDON_BOUNDS.minLon, LONDON_BOUNDS.minLat],
@@ -69,7 +72,11 @@
 
   onMount(() => {
     const protocol = new Protocol();
+    // The same readers for both, which remember where in the file each tile is.
+    const archives = ARCHIVES.map((path) => new PMTiles(`${location.origin}${path}`));
+    for (const archive of archives) protocol.add(archive);
     maplibregl.addProtocol('pmtiles', protocol.tile);
+    maplibregl.addProtocol('streets', streetProtocol(archives));
     maplibregl.addProtocol('rail', railProtocol((name) => assetUrl(`${name}.bin`)));
 
     // Coarse pointers (thumbs) get a larger tap target + a more forgiving cycle
@@ -96,7 +103,7 @@
     if (navigator.hardwareConcurrency >= 4) maplibregl.setWorkerCount(Math.max(2, maplibregl.getWorkerCount()));
     map = new maplibregl.Map({
       container: mapEl,
-      style: startOnline ? buildOnlineStyle(app.dark) : buildLocalStyle(app.dark),
+      style: startOnline ? buildOnlineStyle(app.dark, saved) : buildLocalStyle(app.dark),
       // Opens on the view it is going to show, or it would fetch tiles for another first.
       ...(initialView
         ? { center: [initialView.lon, initialView.lat], zoom: initialView.zoom }
@@ -112,7 +119,10 @@
       validateStyle: import.meta.env.DEV // slow on a phone, and ours never vary (style.test.js checks them)
     });
     map.touchZoomRotate.disableRotation();
-    ahead = keepAhead(map);
+    const covers = saved ? coverage(archives) : () => false;
+    ahead = keepAhead(map, {
+      saved: (source, ...tile) => (source === 'world' ? covers(...tile) : saved || source !== 'tube')
+    });
 
     renderer = new MarkerRenderer({
       map,
@@ -263,6 +273,7 @@
       ahead?.stop();
       map?.remove();
       maplibregl.removeProtocol('pmtiles');
+      maplibregl.removeProtocol('streets');
     };
   });
 
@@ -322,11 +333,11 @@
     styleMode = wantMode;
     styleDark = dark;
     if (sameMode) {
-      map.setStyle(wantOnline ? buildOnlineStyle(dark) : buildLocalStyle(dark));
+      map.setStyle(wantOnline ? buildOnlineStyle(dark, saved) : buildLocalStyle(dark));
     } else if (wantOnline) {
       map.setMaxBounds(null);
       map.setMinZoom(MIN_ZOOM_ONLINE);
-      map.setStyle(buildOnlineStyle(dark));
+      map.setStyle(buildOnlineStyle(dark, saved));
     } else {
       map.setStyle(buildLocalStyle(dark));
       map.setMaxBounds(OFFLINE_MAX_BOUNDS);

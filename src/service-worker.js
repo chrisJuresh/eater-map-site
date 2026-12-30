@@ -369,7 +369,10 @@ sw.addEventListener('message', (event) => {
         const { ready } = await packState();
         await reply({ type: ready ? 'precache-done' : 'precache-idle', version });
         // Keeping the worker alive for the download is tied to a live client.
-        if (data.download !== false) await Promise.race([ensurePack(), new Promise((resolve) => setTimeout(resolve, HOLD_MS))]);
+        if (data.download === false) return;
+        let timer; // cleared, or it keeps the build waiting, which runs this too (scripts/offline-list.mjs)
+        const held = new Promise((resolve) => (timer = setTimeout(resolve, HOLD_MS)));
+        await Promise.race([ensurePack(), held]).finally(() => clearTimeout(timer));
       })()
     );
   }
@@ -389,7 +392,11 @@ function getArchiveBlob(url) {
   const job = (async () => {
     const response = await matchAcross(url, { path: pathOf(url) });
     if (!response) blobCache.delete(url); // it may be here next time
-    return response ? response.blob() : null;
+    if (!response) return null;
+    const blob = await response.blob();
+    // By this the map sees that a file it has read a part of is now another one, and starts
+    // over with it. One marked as weak it would not go by.
+    return { blob, etag: response.headers.get('etag')?.replace(/^W\//, '') || `"${version}-${blob.size}"` };
   })().catch((error) => {
     blobCache.delete(url);
     throw error;
@@ -405,9 +412,10 @@ async function handleRange(request) {
     return (await matchAcross(request)) || fetch(request);
   }
 
-  const blob = await getArchiveBlob(request.url);
+  const held = await getArchiveBlob(request.url);
   // Not saved yet: a few KB from the server now, not 60 MB first. The pack saves it.
-  if (!blob) return fetch(request);
+  if (!held) return fetch(request);
+  const { blob, etag } = held;
   const size = blob.size;
   const match = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
   let start = match && match[1] ? parseInt(match[1], 10) : 0;
@@ -423,7 +431,8 @@ async function handleRange(request) {
       'Content-Type': 'application/octet-stream',
       'Content-Range': `bytes ${start}-${end}/${size}`,
       'Content-Length': String(end - start + 1),
-      'Accept-Ranges': 'bytes'
+      'Accept-Ranges': 'bytes',
+      ETag: etag
     }
   });
 }
