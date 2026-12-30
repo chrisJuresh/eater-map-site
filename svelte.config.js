@@ -16,7 +16,6 @@ const config = {
     adapter: {
       ...site,
       async adapt(builder) {
-        if (process.env.VERCEL !== '1' || process.env.VERCEL_ENV !== 'preview') throw new Error('Vercel does not say');
         checkApp();
         await site.adapt(builder);
         addPreloads();
