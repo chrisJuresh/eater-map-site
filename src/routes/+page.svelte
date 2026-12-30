@@ -3,7 +3,7 @@
   import { pushState, replaceState } from '$app/navigation';
   import { MOBILE_LAYOUT_MAX_WIDTH, MOBILE_SEARCH_VISIBLE_RESULTS } from '$lib/constants.js';
   import { addDetails, loadDetails, loadPlaces } from '$lib/data.js';
-  import { androidApp, requestAppDownload } from '$lib/offline/android.js';
+  import { androidApp, offersAndroidApp, requestAppDownload } from '$lib/offline/android.js';
   import { requestOfflinePack } from '$lib/offline/client.js';
   import { whenMapSettled } from '$lib/settled.js';
   import { geocodePlace, isArea } from '$lib/geocode.js';
@@ -133,6 +133,8 @@
     };
     const clock = setInterval(tick, 30000);
     document.addEventListener('visibilitychange', tick);
+
+    offersAndroidApp({ navigator }).then((offers) => (app.offersAndroidApp = offers));
 
     loaded = load();
 
@@ -397,15 +399,17 @@
     if (app.mobileLayout) document.activeElement?.blur?.();
   }
 
-  async function install() {
-    if (deferredInstallPrompt) {
-      deferredInstallPrompt.prompt();
-      await deferredInstallPrompt.userChoice;
-      deferredInstallPrompt = null;
-      app.canInstall = false;
-      return;
-    }
-    app.showInstallHelp = true;
+  function install() {
+    // With the Android app on offer there are two to choose from.
+    if (deferredInstallPrompt && !app.offersAndroidApp) installFromBrowser();
+    else app.showInstallHelp = true;
+  }
+
+  async function installFromBrowser() {
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    app.canInstall = false;
   }
 </script>
 
@@ -450,7 +454,7 @@
   <Sidebar {app} onSelectFromList={selectFromList} />
 </main>
 
-<InstallHelp {app} />
+<InstallHelp {app} onInstall={installFromBrowser} />
 
 <style>
   .app-shell {

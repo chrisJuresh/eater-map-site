@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { androidApp, joinAndroidApp, requestAppDownload } from './android.js';
+import { androidApp, hasNewerApp, joinAndroidApp, offersAndroidApp, requestAppDownload } from './android.js';
 
 function page() {
   const theme = { content: '#f2f2f7' };
@@ -47,6 +47,50 @@ describe('in the Android app', () => {
     expect(navigator.share).toBeUndefined();
     requestAppDownload({ app: {}, settled: Promise.resolve() });
     await Promise.resolve();
+  });
+});
+
+describe('a later version of the app', () => {
+  it('is told of in the app that is older', () => {
+    expect(hasNewerApp({ app: { version: () => 2 }, offered: 3 })).toBe(true);
+    expect(hasNewerApp({ app: {}, offered: 2 })).toBe(true); // the first, which does not say
+  });
+
+  it('is not told of in the newest app, in one newer than the site has, or in a browser', () => {
+    for (const offered of [0, 1, 2]) expect(hasNewerApp({ app: { version: () => 2 }, offered })).toBe(false);
+    expect(hasNewerApp({ app: null, offered: 3 })).toBe(false);
+  });
+});
+
+describe('the offer of the app', () => {
+  const chrome = (platform, platformVersion) => ({
+    userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
+    userAgentData: { platform, getHighEntropyValues: async () => ({ platformVersion }) }
+  });
+  const offers = (navigator, rest) => offersAndroidApp({ app: null, offered: 2, navigator, ...rest });
+
+  it('is made on an Android that takes it', async () => {
+    expect(await offers(chrome('Android', '14.0.0'))).toBe(true);
+    expect(await offers(chrome('Android', '16.0.0'))).toBe(true);
+    expect(await offers({ userAgent: 'Mozilla/5.0 (Android 15; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0' })).toBe(true);
+  });
+
+  it('is made where Android does not say which it is', async () => {
+    const { userAgent } = chrome();
+    expect(await offers({ userAgent })).toBe(true);
+    expect(await offers({ userAgentData: { platform: 'Android', getHighEntropyValues: () => Promise.reject(new Error('no')) } })).toBe(true);
+  });
+
+  it('is not made on an older Android, an iPhone or a computer', async () => {
+    expect(await offers(chrome('Android', '13.0.0'))).toBe(false);
+    expect(await offers({ userAgent: 'Mozilla/5.0 (Android 10; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0' })).toBe(false);
+    expect(await offers({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15' })).toBe(false);
+    expect(await offers(chrome('Windows', '15.0.0'))).toBe(false);
+  });
+
+  it('is not made in the app, or by a site that has none', async () => {
+    expect(await offers(chrome('Android', '16.0.0'), { app: {} })).toBe(false);
+    expect(await offers(chrome('Android', '16.0.0'), { offered: 0 })).toBe(false);
   });
 });
 

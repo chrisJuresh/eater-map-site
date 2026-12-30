@@ -1,6 +1,7 @@
 """Builds the Android app, with a JDK and Google's own tools and nothing else. See `android/README.md`.
 
     python android/build.py                                                eater.apk, signed with the owner's key
+    python android/build.py --send                                         and gives it to the site to offer
     python android/build.py --try https://10.0.2.2:8443 --trust ca.pem     one to try on an emulator
 
 The first is what a phone takes as an update of the one it has, as long as the key is the same. That is made
@@ -10,6 +11,8 @@ the first time, in KEY below, and is never in here.
 from __future__ import annotations
 
 import argparse
+import base64
+import json
 import re
 import secrets
 import shutil
@@ -23,10 +26,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 TOOLS = Path.home() / "Android"  # where tools.ps1 puts them
 KEY = Path.home() / "Documents/Eater Map signing key"
-VERSION = 1  # one more for each that goes on the phone, which takes none but a later one
+VERSION = 2  # one more for each that goes on the phone, which takes none but a later one
 ORIGIN = "https://eater.chrisj.uk"
 MIN_SDK, SDK, BUILD_TOOLS = 34, 36, "36.0.0"
 ALIAS = "eater"
+SITE_GETS = "repos/chrisJuresh/eater-map-data/contents/android"  # private, and read by scripts/fetch-data.mjs
 
 
 def run(*command: object) -> None:
@@ -74,7 +78,8 @@ def build(out: Path, key: Path, password: Path, origin: str, trust: Path | None,
         "--version-name", VERSION, "-o", work / "bare.apk", work / "res.zip")
     (work / "java/uk/chrisj/eater/Built.java").write_text(
         "package uk.chrisj.eater;\n\nfinal class Built {\n"
-        f'    static final String ORIGIN = "{origin}";\n    static final boolean DEBUG = {str(bool(trust)).lower()};\n}}\n',
+        f'    static final String ORIGIN = "{origin}";\n    static final boolean DEBUG = {str(bool(trust)).lower()};\n'
+        f"    static final int VERSION = {VERSION};\n}}\n",
         "utf-8")
     sources = [*(HERE / "src").rglob("*.java"), *(work / "java").rglob("*.java")]
     run(TOOLS / "jdk/bin/javac", "-encoding", "utf-8", "-Xlint:all,-serial", "-Werror", "--release", 17,
@@ -88,15 +93,29 @@ def build(out: Path, key: Path, password: Path, origin: str, trust: Path | None,
         "--ks-pass", f"file:{password}", "--v4-signing-enabled", "false", "--out", out, work / "aligned.apk")
 
 
+def send(apk: Path) -> None:
+    """To where the site's next build has it from. GitHub refuses a version that is there already."""
+    name = f"eater-map-{VERSION}.apk"
+    body = {"message": f"Android app, version {VERSION}", "content": base64.b64encode(apk.read_bytes()).decode()}
+    done = subprocess.run(["gh", "api", "-X", "PUT", f"{SITE_GETS}/{name}", "--input", "-", "--silent"],
+                          input=json.dumps(body), capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(f"{name} was not sent. If that version is there already, raise VERSION.\n{done.stderr}")
+    print(f"Sent {name}. The site offers it once it is built again.")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python android/build.py")
     parser.add_argument("--out", type=Path, default=HERE / "build/eater.apk")
     parser.add_argument("--key", type=Path, help=f"the folder of the signing key; default {KEY}")
     parser.add_argument("--try", dest="origin", help="https://name[:port] of a site to try it on")
     parser.add_argument("--trust", type=Path, help="with --try, the certificate that site goes by")
+    parser.add_argument("--send", action="store_true", help="give it to the site, which offers it from its next build on")
     args = parser.parse_args(argv)
     if bool(args.origin) != bool(args.trust):
         parser.error("--try and --trust go together")
+    if args.send and (args.origin or args.key):
+        parser.error("only the one with the owner's key goes on the site")
     if args.origin and not re.fullmatch(r"https://[a-z0-9.-]+(:\d+)?", args.origin):
         parser.error("--try is https:// and a name")
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -105,6 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as work:
         build(args.out, key, password, args.origin or ORIGIN, args.trust, Path(work))
     print(args.out)
+    if args.send:
+        send(args.out)
     return 0
 
 

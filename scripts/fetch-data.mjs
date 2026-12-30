@@ -7,13 +7,17 @@
 // is usually already present (untracked) and this is a no-op — pass --force to
 // refetch.
 //
+// The Android app comes from there too: it is signed on the owner's computer, and this
+// repo is public (android/README.md).
+//
 // Setup:
 //   - Create a fine-grained PAT with "Contents: Read-only" on OWNER/REPO.
 //   - Vercel: add it as env var DATA_REPO_TOKEN (all environments).
 //   - Local (only needed for a fresh fetch): DATA_REPO_TOKEN=... in your shell.
 
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
+import { APPS, newestOf } from './android-app.mjs';
 
 const OWNER = 'chrisJuresh';
 const REPO = 'eater-map-data';
@@ -46,20 +50,29 @@ if (!token) {
 }
 console.log(`[fetch-data] token present (length ${token.length})`);
 
-for (const { file, out, optional } of wanted) {
-  const url = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${file}?ref=${BRANCH}`;
-  console.log(`[fetch-data] requesting ${OWNER}/${REPO}/${file}`);
+function request(path, accept = 'application/vnd.github.raw') {
+  console.log(`[fetch-data] requesting ${OWNER}/${REPO}/${path}`);
+  return fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/${path}?ref=${BRANCH}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: accept,
+      'User-Agent': 'eater-map-build',
+      'X-GitHub-Api-Version': '2022-11-28'
+    }
+  });
+}
 
+async function save(response, out) {
+  const bytes = Buffer.from(await response.arrayBuffer());
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, bytes);
+  console.log(`[fetch-data] wrote ${out} (${(bytes.length / 1e6).toFixed(2)} MB).`);
+}
+
+for (const { file, out, optional } of wanted) {
   let response;
   try {
-    response = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github.raw',
-        'User-Agent': 'eater-map-build',
-        'X-GitHub-Api-Version': '2022-11-28'
-      }
-    });
+    response = await request(file);
   } catch (error) {
     console.error(`[fetch-data] network error: ${error?.message || error}`);
     process.exit(1);
@@ -88,8 +101,19 @@ for (const { file, out, optional } of wanted) {
     process.exit(1);
   }
 
-  const bytes = Buffer.from(await response.arrayBuffer());
-  mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, bytes);
-  console.log(`[fetch-data] wrote ${out} (${(bytes.length / 1e6).toFixed(2)} MB).`);
+  await save(response, out);
+}
+
+// The Android app, by the newest of its names. Without it the site offers none, which again
+// beats no site at all.
+try {
+  const list = await request('android', 'application/vnd.github+json');
+  if (!list.ok) throw new Error(`GitHub API ${list.status}`);
+  const name = newestOf((await list.json()).map((file) => file.name));
+  if (!name) throw new Error('there is none');
+  const app = await request(`android/${name}`);
+  if (!app.ok) throw new Error(`GitHub API ${app.status}`);
+  await save(app, join(APPS, name));
+} catch (error) {
+  console.warn(`[fetch-data] no Android app (${error?.message || error}): carrying on without it.`);
 }
