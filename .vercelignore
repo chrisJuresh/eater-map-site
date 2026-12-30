@@ -11,3 +11,4 @@ dev-server*.log
 *.log
 *.sqlite-shm
 *.sqlite-wal
+/android/

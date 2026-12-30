@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The page's own `theme-color`, light here and dark in values-night: see app.html. -->
+    <color name="page">#f2f2f7</color>
+    <!-- Light or dark with the phone, which is what a WebView tells the page it prefers. -->
+    <style name="Page" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:windowSplashScreenBackground">@color/page</item>
+    </style>
+</resources>

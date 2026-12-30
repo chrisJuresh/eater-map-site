@@ -14,7 +14,8 @@ src/
   hooks.client.js         Asks for the first map tiles while the map's code is on its way
   service-worker.js       Offline lifecycle: verified shell install, background
                           map pack (streaming progress messages), HTTP-Range
-                          slicing so .pmtiles reads work from cache
+                          slicing so .pmtiles reads work from cache. A build runs it to
+                          list what it saves, for the Android app: see android/README.md
   routes/
     +layout.svelte        css import, Vercel analytics, SW lifecycle owner
     +layout.js            prerender = true, ssr = false
@@ -513,6 +514,7 @@ to wherever the link was.
 
 ## Tests
 
-`pnpm test` (vitest, node env) covers the pure modules: annotation/filtering,
+`pnpm test` (vitest, node env) covers the Android app's downloads, where there is a JDK
+(`android/tools.ps1`), and the pure modules: annotation/filtering,
 link builders (incl. the Citymapper Android intent), geocode URL shape, and
 URL-state round-trips.

@@ -50,3 +50,7 @@ data-pipeline/.cache/
 
 # Written by scripts/site-data.mjs from the above
 src/lib/generated/
+
+# The Android app: its signing key lives outside the repository (android/README.md)
+*.p12
+*.apk

@@ -28,6 +28,7 @@
   import { MarkerRenderer } from './markers.js';
   import { railProtocol } from './railPacks.js';
   import { assetUrl } from '../assets.js';
+  import { androidApp } from '../offline/android.js';
   import { mapSettled } from '../settled.js';
   import { loadStations, stationsNow, stationsWithin } from '../stations.js';
 
@@ -661,7 +662,8 @@
           // It can take fifteen seconds to fail. Moved on by then, stay where you are.
           // Known a moment ago, the map is on it already.
           const goHome = touches === pressedAt && !app.userLocation;
-          const why = error.code === 1 ? 'Location is off for this site in your browser’s settings.' : 'Couldn’t find your location.';
+          const off = androidApp ? 'this app in your phone’s settings' : 'this site in your browser’s settings';
+          const why = error.code === 1 ? `Location is off for ${off}.` : 'Couldn’t find your location.';
           if (goHome || !app.userLocation || error.code === 1) app.notify(goHome ? `${why} Showing all of London.` : why);
           if (goHome) returnToHomeView();
         } else applyFallbackHomeView();

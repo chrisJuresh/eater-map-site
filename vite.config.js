@@ -18,6 +18,6 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['src/**/*.test.js', 'data-pipeline/**/*.test.mjs', 'scripts/**/*.test.mjs']
+    include: ['src/**/*.test.js', 'data-pipeline/**/*.test.mjs', 'scripts/**/*.test.mjs', 'android/**/*.test.mjs']
   }
 });

@@ -242,8 +242,8 @@ export function requestOfflinePack({ serviceWorker, settled }) {
 }
 
 /**
- * Entry point used by the root layout. In dev the worker is actively removed
- * rather than merely skipped, so a leftover production worker cannot keep
+ * Entry point used by the root layout. In dev, and in the Android app, the worker is
+ * actively removed rather than merely skipped, so a leftover production worker cannot keep
  * serving a stale build over the dev server.
  */
 export async function setupOfflineWorker({ dev = false, ...options } = {}) {
