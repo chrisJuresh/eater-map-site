@@ -203,18 +203,15 @@ async function packState() {
   return { ready: missing.length === 0, missing };
 }
 
-async function measure(urls) {
-  const sizes = await Promise.all(
-    urls.map(async (url) => {
-      try {
-        const head = await fetch(url, { method: 'HEAD', cache: 'no-store' });
-        return head.ok ? Number(head.headers.get('content-length')) || 0 : 0;
-      } catch {
-        return 0;
-      }
-    })
-  );
-  return sizes.reduce((a, b) => a + b, 0);
+/**
+ * What each file weighs, by path: from the list that the build makes for the Android app
+ * (scripts/offline-list.mjs). The server cannot be asked, as Vercel says no size for a file
+ * it compresses, and that is nearly all of them.
+ */
+async function listedSizes() {
+  const response = await fetch(`${base}/offline.txt`, { cache: 'no-store' });
+  const lines = response.ok ? (await response.text()).matchAll(/^[0-9a-f]{64} (\d+) \S+ (\S+)/gm) : [];
+  return new Map([...lines].map(([, bytes, path]) => [path, Number(bytes)]));
 }
 
 async function countBody(body, onBytes) {
@@ -245,13 +242,8 @@ async function ensurePack() {
       return true;
     }
 
-    // Bytes already cached count towards the total so the progress bar reflects
-    // real remaining work on a resumed download.
-    const cachedTotal = await measure(PACK_URLS.filter((url) => !missing.includes(url)));
-    const remainingTotal = await measure(missing);
-    const total = cachedTotal + remainingTotal;
-
-    let loaded = cachedTotal;
+    let total = 0; // not known yet
+    let loaded = 0;
     let lastReport = 0;
     const report = async (done = false) => {
       if (done || loaded - lastReport >= 512 * 1024) {
@@ -260,6 +252,17 @@ async function ensurePack() {
       }
     };
     await report(true);
+
+    // Only the progress bar needs the sizes, so the download does not wait for them. What is
+    // saved already counts too, or a download taken up again would seem to start over.
+    listedSizes()
+      .then((sizes) => {
+        const sum = (urls) => urls.reduce((bytes, url) => bytes + (sizes.get(new URL(url, sw.location.origin).pathname) ?? 0), 0);
+        loaded += sum(PACK_URLS.filter((url) => !missing.includes(url)));
+        total = sum(PACK_URLS);
+        return report(true);
+      })
+      .catch(() => {});
 
     const failed = [];
     for (const url of missing) {
