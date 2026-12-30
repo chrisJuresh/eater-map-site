@@ -17,6 +17,7 @@ import {
   rememberVersion,
   strategyFor
 } from './cache-policy.js';
+import { APK } from './android.js';
 
 const headers = (contentType) => ({ get: (name) => (name.toLowerCase() === 'content-type' ? contentType : null) });
 const response = ({ status = 200, contentType = 'text/html', redirected = false, type = 'basic' } = {}) => ({
@@ -41,6 +42,10 @@ describe('strategyFor', () => {
     expect(strategyFor({ pathname: '/_app/immutable/chunks/abc123.js' })).toBe('cache-first');
     expect(strategyFor({ pathname: '/data/restaurants.json' })).toBe('cache-first');
     expect(strategyFor({ pathname: '/basemap/fonts/Noto/0-255.pbf' })).toBe('cache-first');
+  });
+
+  it('has no part in the download of the Android app', () => {
+    expect(strategyFor({ pathname: APK, mode: 'navigate', destination: 'document' })).toBe('passthrough');
   });
 
   it('routes PMTiles to the Range handler and leaves cross-origin alone', () => {

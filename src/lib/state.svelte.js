@@ -67,6 +67,7 @@ export class AppState {
   downloadTotal = $state(0);
   canInstall = $state(false);
   showInstallHelp = $state(false);
+  offersAndroidApp = $state(false);
 
   /** The one short message over the map: { text, action?: { label, run } }. */
   notice = $state.raw(null);

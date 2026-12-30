@@ -1,6 +1,9 @@
 <script>
-  /** How-to-install modal (shown when no native install prompt is available). */
-  let { app } = $props();
+  /** How-to-install modal: shown when no native install prompt is available, or when the
+   *  Android app is there to choose as well. */
+  import { APK } from '$lib/offline/android.js';
+
+  let { app, onInstall } = $props();
 
   let dialogEl = $state(null);
 
@@ -30,7 +33,9 @@
       <img src="/icons/icon-192.png" alt="" width="60" height="60" />
       <h2 id="install-title">Keep the map on your phone</h2>
       <p class="install-help-note">
-        {#if app.offlineState === 'ready'}
+        {#if app.offersAndroidApp}
+          It opens like any other app, and works with no internet.
+        {:else if app.offlineState === 'ready'}
           It is already saved here, so it works with no internet.
         {:else if app.offlineState === 'downloading'}
           It is being saved now ({app.downloadPercent}%), and will then work with no internet.
@@ -38,13 +43,38 @@
           It opens like any other app, and works with no internet.
         {/if}
       </p>
-      <ol>
-        {#each steps as step}
-          <!-- Our own words above, never anything typed or fetched. -->
-          <li><span>{@html step}</span></li>
-        {/each}
-      </ol>
-      <button type="button" onclick={() => dialogEl.close()}>Got it</button>
+      {#if app.offersAndroidApp}
+        <a class="action" href={APK} download>Get the Android app</a>
+        <p class="about">
+          Saves the map on Wi-Fi, even while it is closed. Open the file once it is downloaded. It is not from the Play
+          Store, so your phone asks whether you want it.
+        </p>
+        {#if app.canInstall}
+          <button
+            class="action second"
+            type="button"
+            onclick={() => {
+              dialogEl.close();
+              onInstall();
+            }}>Install from the browser</button
+          >
+          <p class="about">Nothing to download first. Saves the map while it is open.</p>
+        {:else}
+          <p class="about">
+            Or install it from your browser: open its menu (⋮ or ≡) and choose <strong>Install app</strong> or
+            <strong>Add to Home Screen</strong>.
+          </p>
+        {/if}
+        <button class="action plain" type="button" onclick={() => dialogEl.close()}>Close</button>
+      {:else}
+        <ol>
+          {#each steps as step}
+            <!-- Our own words above, never anything typed or fetched. -->
+            <li><span>{@html step}</span></li>
+          {/each}
+        </ol>
+        <button class="action" type="button" onclick={() => dialogEl.close()}>Got it</button>
+      {/if}
     </div>
   </dialog>
 {/if}
@@ -129,7 +159,21 @@
     font-weight: 600;
   }
 
-  button {
+  .about {
+    margin: 8px 0 18px;
+    color: var(--label-secondary);
+    font-size: 13px;
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+
+  .install-help-note + .action {
+    margin-top: 20px;
+  }
+
+  .action {
+    display: grid;
+    place-items: center;
     width: 100%;
     min-height: 48px;
     border: 0;
@@ -138,6 +182,18 @@
     background: var(--blue-solid);
     font-size: 17px;
     font-weight: var(--control-weight);
+    text-decoration: none;
     cursor: pointer;
+  }
+
+  .second {
+    color: var(--blue-text);
+    background: var(--blue-tint);
+  }
+
+  .plain {
+    margin-bottom: -8px;
+    color: var(--blue-text);
+    background: transparent;
   }
 </style>

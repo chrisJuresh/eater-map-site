@@ -93,7 +93,7 @@ src/
       MapCredit.svelte      Protomaps / OpenStreetMap credit: opens for 5s, then folds to an info button
       Sidebar.svelte        Desktop: details OR in-view list; mobile: details
                             bottom sheet
-      InstallHelp.svelte    Install instructions modal
+      InstallHelp.svelte    Install instructions modal, with the Android app where it runs
 ```
 
 ## Invariants (hand-tuned with the user — do not change casually)
@@ -464,6 +464,10 @@ src/
   Navigations are **network-first** with a bounded wait (instant from cache when
   the device reports offline); hashed assets are cache-first. pmtiles Range
   requests are sliced from the cached copy, or passed to the server until there is one.
+- **The Android app to download** (`/eater-map.apk`): built and signed on the owner's
+  computer, kept in the private data repo, and added to the site after the build
+  (`scripts/android-app.mjs`), so it is in nobody's offline copy. `offersAndroidApp`
+  decides who sees it in `InstallHelp`. How to send a new one: `android/README.md`.
 - **Updates**: `src/lib/offline/client.js` is the single registration owner
   (SvelteKit's automatic registration is off — see `svelte.config.js`). It
   registers with `updateViaCache: 'none'`, promotes any waiting worker, and

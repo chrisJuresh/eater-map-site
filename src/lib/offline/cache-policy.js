@@ -166,6 +166,8 @@ export function partitionPrecache({ build = [], files = [], prerendered = [] } =
  */
 export function strategyFor({ pathname = '/', mode, destination, sameOrigin = true, host = '' } = {}) {
   if (!sameOrigin) return host === TILE_HOST ? 'tile' : 'passthrough';
+  // The Android app to download. As a navigation it would get the page on a slow connection.
+  if (pathname.endsWith('.apk')) return 'passthrough';
   if (pathname.endsWith('.pmtiles')) return 'range';
   if (mode === 'navigate' || destination === 'document') return 'network-first';
   if (isImmutableAsset(pathname)) return 'cache-first';
