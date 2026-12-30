@@ -2,8 +2,9 @@
      (github.com/Delta-Icons/android). A square of 160 whose cloth goes on past its edges, for a launcher to cut.
      The PNGs in static/icons are drawn from this: icon-maskable-512.png is viewBox="4.4 4.4 183.2 183.2", of which
      Android shows the middle; apple-touch-icon.png is viewBox="16 16 160 160"; icon-192.png and icon-512.png are
-     that with corners of 38. A new drawing needs new addresses in manifest.webmanifest (the ?2 there): Chrome
-     gives an installed app a new icon only when its address changes. -->
+     that with corners of 38. A new drawing needs new addresses in manifest.webmanifest and src/app.html
+     (the ?2 there): Chrome gives an installed app or a tab a new icon only when its address changes. It is also a new
+     version of the Android app (android/README.md). -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="16 16 160 160">
   <path fill="#fff" d="M0 0h192v192H0z"/>
   <path fill="#ffb0ac" d="M0 0h48v192h-48zM80 0h32v192h-32zM144 0h48v192h-48zM0 0h192v48H0zM0 80h192v32H0zM0 144h192v48H0z"/>
