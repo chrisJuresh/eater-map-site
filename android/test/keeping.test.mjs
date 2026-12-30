@@ -211,7 +211,7 @@ describe.skipIf(!JDK)('a phone', () => {
       return true;
     };
     expect(await run()).toBe(`KEPT ${bytes(SITE)} ${bytes(SITE)}`);
-    const from = Number(asked.at(-1).split(' ')[1]);
+    const from = Number(asked.findLast((path) => path.startsWith('/basemap/detail.pmtiles')).split(' ')[1]);
     expect(from).toBeGreaterThan(0);
     expect(from).toBeLessThanOrEqual(100000);
     expect(await answer('/basemap/detail.pmtiles')).toBe(whole);
@@ -237,6 +237,16 @@ describe.skipIf(!JDK)('a phone', () => {
     const before = asked;
     expect((await run()).split(' ')[0]).toBe('KEPT');
     expect(asked.filter((path) => before.includes(path))).toEqual([`/${LIST}`]);
+  });
+
+  it('has the page last, which is nothing without the rest', async () => {
+    const all = Object.keys(SITE).length;
+    expect((await run({ wifi: all })).split(' ')[0]).toBe('WIFI'); // the list, and all but one
+    expect(await answer('/basemap/detail.pmtiles')).toBe(SITE['/basemap/detail.pmtiles']);
+    expect(await answer('/')).toBeNull();
+    await run();
+    expect(asked).toEqual([`/${LIST}`, '/']);
+    expect(await answer('/')).toBe(SITE['/']);
   });
 
   it('fetches only what a new build changed, and shows none of it by halves', async () => {

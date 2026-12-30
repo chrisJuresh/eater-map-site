@@ -9,6 +9,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -47,6 +48,7 @@ public final class Shell extends Activity {
         {Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION},
         {Manifest.permission.POST_NOTIFICATIONS}
     };
+    private static final long YOUNG = 10_000; // ms
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d+)-(\\d*)");
     private static final int LIGHT_BARS = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
             | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
@@ -61,11 +63,15 @@ public final class Shell extends Activity {
     private boolean behind; // whether the back gesture is the page's
     private final OnBackInvokedCallback back = () -> web.goBack();
     private volatile byte[] shown; // the page that is open
+    private long made;
+    private boolean visible;
+    private boolean gone; // whether the page went while it was not
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         app = (App) getApplication();
+        made = SystemClock.elapsedRealtime();
         frame = new FrameLayout(this);
         // Between the bars and clear of the camera, as Chrome shows an installed site. Not clear of the
         // keyboard, which there too lies over the page.
@@ -106,8 +112,13 @@ public final class Shell extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        web.onResume();
+        visible = true;
         app.notifications().cancel(App.TOLD);
+        if (gone) {
+            recreate();
+            return;
+        }
+        web.onResume();
         byte[] open = shown;
         if (open == null) return;
         new Thread(() -> {
@@ -120,6 +131,7 @@ public final class Shell extends Activity {
 
     @Override
     protected void onStop() {
+        visible = false;
         web.onPause();
         super.onStop();
     }
@@ -176,6 +188,8 @@ public final class Shell extends Activity {
         Map<String, String> headers = new HashMap<>();
         headers.put("Cache-Control", "no-store");
         headers.put("Accept-Ranges", "bytes");
+        // By this the map sees that a file it has read a part of is now another one, and starts over with it.
+        headers.put("ETag", '"' + item.sum() + '"');
         String asked = request.getRequestHeaders().getOrDefault("Range", request.getRequestHeaders().get("range"));
         Matcher range = RANGE.matcher(asked == null ? "" : asked);
         if (!range.matches() || Long.parseLong(range.group(1)) >= item.bytes()) {
@@ -211,9 +225,14 @@ public final class Shell extends Activity {
             behind(view.canGoBack());
         }
 
+        /** The page's own process ended, which Android may do for its memory while the app is not on the
+         * screen. It is only opened again when somebody looks, and not over and over if it fails each time:
+         * false ends the app. */
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-            recreate();
+            if (detail.didCrash() && SystemClock.elapsedRealtime() - made < YOUNG) return false;
+            gone = true;
+            if (visible) recreate();
             return true;
         }
     }

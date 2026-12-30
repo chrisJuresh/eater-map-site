@@ -2,6 +2,7 @@ package uk.chrisj.eater;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,9 @@ final class Keeper {
     private static final class NoRoom extends IOException {}
 
     static final String LIST = "/offline.txt"; // scripts/offline-list.mjs writes it
+    // The page comes last: once it is here it is shown, and without its code that would be nothing at all.
+    private static final Comparator<Kept.Item> ORDER =
+            Comparator.comparing((Kept.Item item) -> item.path().equals("/")).thenComparingLong(Kept.Item::bytes);
     private static final int TRIES = 5; // in a row, with no file finished in between
 
     private final Kept kept;
@@ -60,7 +64,7 @@ final class Keeper {
         for (Kept.Item item : Kept.read(list)) files.putIfAbsent(item.sum(), item);
         List<Kept.Item> owed = files.values().stream()
                 .filter(item -> !kept.holds(item))
-                .sorted((a, b) -> Long.compare(a.bytes(), b.bytes()))
+                .sorted(ORDER)
                 .toList();
         if (owed.isEmpty()) {
             kept.now(list);
