@@ -79,7 +79,10 @@ source". That is asked once, and without it Android wants a yes to every version
 The app looks a quarter of an hour after it was closed, and every six hours. It fetches the file by free Wi-Fi, and only
 installs it if it is this app, by the same key, and later. It waits while the app is on the screen or the map is being
 saved. Android ends the app for a moment to do it. The saved map stays, and `Updated` has a download go on. Where Android wants
-to ask, a notification leads to its question. One that is two versions behind shows "Update" again.
+to ask, a notification leads to its question.
+
+"Update" is at the top whenever the site has a later version than the app, and at no other time, for whoever does not
+want to wait for that. From version 4 the app fetches and installs it there and then, by whatever connection there is.
 
 **The signing key is not in the repository.** It is two files, `eater.p12` and `password`, in
 `Documents\Eater Map signing key`. Android takes a later version only if the same key signed it. Without both

@@ -228,18 +228,27 @@ public final class App extends Application {
         }
     }
 
-    /** Installs the one that is here, as somebody has asked for it. `ask` is given Android's own question. */
-    void install(Consumer<Intent> ask) {
+    /** Installs one, as somebody has asked for it: the one that is here, or with `fetch` the site's, by whatever
+     * connection there is. `ask` is given Android's own question, and `came` whether it came to that. It is told
+     * nothing if it is installed, which ends this process. */
+    void install(boolean fetch, Consumer<Intent> ask, Consumer<Boolean> came) {
         new Thread(() -> {
+            boolean asked = false;
             updating.lock();
             try {
                 Update later = new Update(this);
+                if (fetch) {
+                    Network network = connectivity().getActiveNetwork();
+                    if (network == null) return;
+                    later.take(new Site(Built.ORIGIN, PATIENCE, network::openConnection).get(Update.FILE, new Halt()));
+                }
                 if (!later.here()) return;
                 stop();
                 running.lock();
                 try {
                     Intent question = later.install(() -> true);
                     if (question != null) ask.accept(question);
+                    asked = true;
                 } finally {
                     running.unlock();
                 }
@@ -247,6 +256,7 @@ public final class App extends Application {
                 Log.w("eater", refused);
             } finally {
                 updating.unlock();
+                came.accept(asked);
             }
             if (!notes.getBoolean("kept", false)) later(); // the download that was stopped
         }, "install").start();
