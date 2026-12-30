@@ -1,8 +1,11 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
+import { appVersion } from './scripts/android-app.mjs';
 
 export default defineConfig({
   plugins: [sveltekit()],
+  // Of the Android app that this build has (src/lib/offline/android.js).
+  define: { __ANDROID_APP__: appVersion() },
   server: {
     host: '127.0.0.1'
   },

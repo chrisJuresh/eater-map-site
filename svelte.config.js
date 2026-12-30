@@ -1,4 +1,5 @@
 import adapter from '@sveltejs/adapter-static';
+import { addAndroidApp } from './scripts/android-app.mjs';
 import { writeOfflineList } from './scripts/offline-list.mjs';
 import { addPreloads } from './scripts/preload.mjs';
 
@@ -18,6 +19,7 @@ const config = {
         await site.adapt(builder);
         addPreloads();
         await writeOfflineList();
+        addAndroidApp();
       }
     },
     serviceWorker: {

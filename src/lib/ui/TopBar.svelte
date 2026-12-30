@@ -1,5 +1,7 @@
 <script>
   /** Search + offline/install chip, floating over the map. */
+  import { hasNewerApp, newerAppLink } from '$lib/offline/android.js';
+
   let { app, onGoToSearch, onInstall, onSelect } = $props();
 
   let topbarEl;
@@ -64,6 +66,12 @@
     return () => observer.disconnect();
   });
 </script>
+
+{#snippet arrow()}
+  <svg class="offline-icon" viewBox="0 0 16 16" aria-hidden="true">
+    <path d="M8 2v8M4.6 6.9L8 10.3l3.4-3.4M2.8 13.6h10.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  </svg>
+{/snippet}
 
 <div class="topbar" bind:this={topbarEl}>
   <label class="search">
@@ -150,12 +158,15 @@
           <path d="M3.2 8.9l3.3 3.4L12.8 4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       {:else}
-        <svg class="offline-icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M8 2v8M4.6 6.9L8 10.3l3.4-3.4M2.8 13.6h10.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
+        {@render arrow()}
         Install
       {/if}
     </button>
+  {:else if app.online && hasNewerApp()}
+    <a class="offline-button" href={newerAppLink(location)} title="There is a newer version of this app">
+      {@render arrow()}
+      Update
+    </a>
   {/if}
 </div>
 
@@ -288,6 +299,7 @@
     /* Line box = font size, so the dot and tick centre on the label's glyphs. */
     line-height: 1;
     white-space: nowrap;
+    text-decoration: none;
   }
 
   /* Once the search capsule hits its max width, the chip stays pinned to the

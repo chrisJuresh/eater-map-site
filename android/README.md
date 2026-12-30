@@ -44,7 +44,23 @@ The first is needed once. It fetches a JDK and Google's Android SDK into `%USERP
 accept Google's terms. The second writes `android/build/eater.apk`, which git ignores. The icon is the site's
 own, as it is when you build.
 
-Raise `VERSION` in `build.py` for each one that goes on a phone.
+## Giving it to the site
+
+The site offers the app to download, at https://eater.chrisj.uk/eater-map.apk. In a browser on Android 14 or later,
+"Install" has it beside the web app. For a new version:
+
+1. Raise `VERSION` in `build.py`, build, and try it.
+2. `python android/build.py --send`. That puts `eater-map-<version>.apk` in the private data repository, under
+   `android/`. It needs `gh` signed in as the owner. A version that is there already is refused.
+3. Release the site. Its build fetches the newest one (`scripts/fetch-data.mjs`) and puts it on the site
+   (`scripts/android-app.mjs`).
+
+Vercel cannot build the app, as it does not have the key, and this repository is public, so neither the file nor the
+key goes in it. The file is in no copy kept offline: it is added after `offline.txt` is made, and the service worker
+leaves it alone.
+
+An app that is older than the one the site has shows "Update" at the top, which downloads it in the phone's browser.
+Anybody can fetch the file, so it may hold nothing private.
 
 **The signing key is not in the repository.** It is two files, `eater.p12` and `password`, in
 `Documents\Eater Map signing key`. Android takes a later version only if the same key signed it. Without both

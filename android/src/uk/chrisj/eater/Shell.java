@@ -336,6 +336,12 @@ public final class Shell extends Activity {
             runOnUiThread(() -> Shell.this.color(parsed));
         }
 
+        /** For the page to see whether the site has a later one. */
+        @JavascriptInterface
+        public int version() {
+            return Built.VERSION;
+        }
+
         @JavascriptInterface
         public void share(String title, String url) {
             Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain");

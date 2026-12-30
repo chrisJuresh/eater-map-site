@@ -12,6 +12,7 @@ import { createInterface } from 'node:readline';
 import { build } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { LIST, listOf, savedByWorker } from '../../scripts/offline-list.mjs';
+import { NEEDS_ANDROID } from '../../src/lib/offline/android.js';
 import { NAVIGATION_TIMEOUT_MS } from '../../src/lib/offline/cache-policy.js';
 
 const JAVA = 'android/src/uk/chrisj/eater';
@@ -98,11 +99,16 @@ describe('the page and the app', () => {
 
   it('mean the same by what one calls of the other', () => {
     const page = readFileSync('src/lib/offline/android.js', 'utf8');
-    const called = new Set([...page.matchAll(/\bapp\??\.(\w+)/g)].map(([, name]) => name));
+    const called = new Set([...page.matchAll(/(?<![-\w])app\??\.(\w+)/g)].map(([, name]) => name));
     const offered = [...java('Shell').matchAll(/@JavascriptInterface\s+public \w+ (\w+)\(/g)].map(([, name]) => name);
     expect([...called].sort()).toEqual(offered.sort());
     expect(page).toContain('globalThis.eaterApp');
     expect(java('Shell')).toContain('"eaterApp"');
+  });
+
+  it('agree on the Android it takes', () => {
+    const sdk = Number(/MIN_SDK, .* = (\d+)/.exec(readFileSync('android/build.py', 'utf8'))[1]);
+    expect(sdk - 20).toBe(NEEDS_ANDROID); // 34 is Android 14, and so on
   });
 
   it('agree on the list, and on how long the page may keep one waiting', () => {
