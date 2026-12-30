@@ -164,13 +164,13 @@ describe('loading ahead', () => {
     expect(world._source.loadTile.mock.calls.length).toBeLessThanOrEqual(3);
   });
 
-  it('loads a coarse picture a tile at a time while the map moves', async () => {
+  it('loads a coarse picture a little at a time while the map moves', async () => {
     const { world, on } = setup();
     on.movestart({ originalEvent: {} });
     on.move();
-    expect(world._source.loadTile).toHaveBeenCalledTimes(1);
+    expect(world._source.loadTile).toHaveBeenCalledTimes(2);
     on.move(); // the very next frame
-    expect(world._source.loadTile).toHaveBeenCalledTimes(1);
+    expect(world._source.loadTile).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(world.cached.size).toBeGreaterThan(5));
     expect([...world.cached.values()].every(({ tileID }) => tileID.overscaledZ < 13)).toBe(true);
   });

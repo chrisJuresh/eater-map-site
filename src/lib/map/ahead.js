@@ -21,8 +21,10 @@ const ZOOMS_OUT = [1, 2, 4, 7];
 /** How far past each edge of the view to have ready, as a share of it. */
 const MARGIN = 0.5;
 /** While it moves, only a coarse picture of all round, for whatever is not in yet: these
- *  zooms out, a load at a time, looked at again this often (ms). */
-const NET_ZOOMS = [2, 4];
+ *  zooms out, a load or two at a time, looked at again this often (ms). The coarsest first:
+ *  a few of those are something to show wherever you go next. */
+const NET_ZOOMS = [4, 2];
+const NET_AT_ONCE = 2;
 const NET_EVERY = 250;
 
 /** Every tile of zoom `z` under a box as [x, y], nearest the middle first. */
@@ -122,7 +124,7 @@ export function keepAhead(map) {
   const managers = () => Object.values(map.style?.tileManagers ?? {}).filter((m) => m._source?.type === 'vector' && isFamiliar(m));
 
   function plan(when, zoom, center, [dx, dy] = [0, 0]) {
-    atOnce = when === 'moving' ? 1 : AT_ONCE;
+    atOnce = when === 'moving' ? NET_AT_ONCE : AT_ONCE;
     const { clientWidth: width, clientHeight: height } = map.getContainer();
     const world = TILE_PX * 2 ** zoom;
     const [x, y] = mercator(center.lng, center.lat);
