@@ -193,6 +193,11 @@ async function installShell() {
 
 let packJob = null;
 
+// Chrome stops the whole worker once one event has taken 5 minutes, and the biggest file of
+// the pack, which would then start over, takes longer than that on a slow line. So each time
+// the page asks (`ASK_AGAIN_MS`, in $lib/offline/client.js) holds the worker for less.
+const HOLD_MS = 4 * 60_000;
+
 // Compared through `URL` on both sides: the basemap font directories contain
 // spaces, so a cached request's pathname is percent-encoded while the manifest
 // entry is not. A raw string compare would report every font permanently missing.
@@ -364,7 +369,7 @@ sw.addEventListener('message', (event) => {
         const { ready } = await packState();
         await reply({ type: ready ? 'precache-done' : 'precache-idle', version });
         // Keeping the worker alive for the download is tied to a live client.
-        if (data.download !== false) await ensurePack();
+        if (data.download !== false) await Promise.race([ensurePack(), new Promise((resolve) => setTimeout(resolve, HOLD_MS))]);
       })()
     );
   }
