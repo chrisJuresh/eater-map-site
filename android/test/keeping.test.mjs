@@ -12,7 +12,7 @@ import { createInterface } from 'node:readline';
 import { build } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { LIST, listOf, savedByWorker } from '../../scripts/offline-list.mjs';
-import { NEEDS_ANDROID } from '../../src/lib/offline/android.js';
+import { APK, NEEDS_ANDROID } from '../../src/lib/offline/android.js';
 import { NAVIGATION_TIMEOUT_MS } from '../../src/lib/offline/cache-policy.js';
 
 const JAVA = 'android/src/uk/chrisj/eater';
@@ -104,6 +104,16 @@ describe('the page and the app', () => {
     expect([...called].sort()).toEqual(offered.sort());
     expect(page).toContain('globalThis.eaterApp');
     expect(java('Shell')).toContain('"eaterApp"');
+  });
+
+  // Android may put its question about it over whatever is on the screen, so none of it happens by itself.
+  it('have a later version installed by nothing but a press', () => {
+    expect(java('Update')).toContain(`"${APK}"`);
+    expect(APK).not.toBe('/eater-map.apk'); // where version 3 looks by itself
+    for (const [name, call] of [['Shell', 'app.install('], ['App', 'later.install(']]) expect(java(name).split(call).length).toBe(2);
+    expect(java('Shell')).toMatch(/public void update\(\) \{\s+install\(\);/);
+    expect(java('Shell').match(/\binstall\(\)/g)).toHaveLength(2); // that, and what it calls
+    expect(java('Work')).not.toMatch(/update|install/i);
   });
 
   it('agree on the Android it takes', () => {

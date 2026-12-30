@@ -8,8 +8,9 @@
 /** What the app offers the page (`Page` in android/src/…/Shell.java), or null. */
 export const androidApp = globalThis.eaterApp ?? null;
 
-/** Where the site has the app to download, if it does (scripts/android-app.mjs). */
-export const APK = '/eater-map.apk';
+/** Where the site has the app to download, if it does (scripts/android-app.mjs). Not `/eater-map.apk`: version 3 looks
+ * there by itself, and Android then asks about it over whatever is on the screen. */
+export const APK = '/eater-map-android.apk';
 
 /** The version of that, or 0 for none. */
 const OFFERED = typeof __ANDROID_APP__ === 'undefined' ? 0 : __ANDROID_APP__;
@@ -33,16 +34,15 @@ export function hasNewerApp({ app = androidApp, offered = OFFERED } = {}) {
   return Boolean(app) && offered > (app.version?.() ?? 1);
 }
 
-/** What there is to tap in the app for its updates: 'allow', for it to install them itself, which Android wants
- * allowed once, or 'newer', where it is too old for that, or missed one and so seems not to manage. */
-export function appUpdates({ app = androidApp, offered = OFFERED } = {}) {
-  if (app?.updates && !app.updates()) return 'allow';
-  if (app?.updates) return offered > app.version() + 1 ? 'newer' : null;
-  return hasNewerApp({ app, offered }) ? 'newer' : null;
-}
+/** Whether the app installs a later version itself when asked, as it does from version 5. An older one needs `newerAppLink`. */
+export const installsUpdates = ({ app = androidApp } = {}) => Boolean(app?.update);
 
-/** Opens Android's page on which that is allowed. */
-export const allowAppUpdates = ({ app = androidApp } = {}) => app.allow();
+/** Has it do that, and tells `failed` if it did not work. Where it did, the app is ended, and where Android asks first,
+ * that is on the screen. Either way `done` is told, unless there is no more page. */
+export function installAppUpdate({ app = androidApp, window = globalThis, done, failed }) {
+  window.addEventListener('eaterupdate', ({ detail }) => (detail ? done() : failed()), { once: true });
+  app.update();
+}
 
 /** The download from inside the app, which does none itself: the phone's browser is given it. */
 export const newerAppLink = ({ host }) => `intent://${host}${APK}#Intent;scheme=https;end`;

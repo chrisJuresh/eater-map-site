@@ -2,7 +2,7 @@
 // on the owner's computer and kept in the private data repo, from where fetch-data.mjs brings
 // it. Not in static/: that is what the service worker saves, and so what the app does.
 //
-// Phones update themselves from here, so a change to the app has to come here with the site.
+// Phones get it from here, so a change to the app has to come here with the site.
 // android/made.json says which version the source in this repo is, and a build fails where
 // that is not so, or where the live site would not get that version, or would go back to an
 // earlier one, which no phone takes.

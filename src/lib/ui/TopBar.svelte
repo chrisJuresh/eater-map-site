@@ -1,12 +1,17 @@
 <script>
   /** Search + offline/install chip, floating over the map. */
-  import { allowAppUpdates, appUpdates, newerAppLink } from '$lib/offline/android.js';
+  import { hasNewerApp, installAppUpdate, installsUpdates, newerAppLink } from '$lib/offline/android.js';
 
   let { app, onGoToSearch, onInstall, onSelect } = $props();
 
   let topbarEl;
   let inputEl;
-  let updates = $state(appUpdates()); // which may be allowed by the time somebody is back
+  let updating = $state(''); // 'working', or 'failed'
+
+  function update() {
+    updating = 'working';
+    installAppUpdate({ done: () => (updating = ''), failed: () => (updating = 'failed') });
+  }
 
   /** Put the cursor in the field (the "/" key). */
   export function focus() {
@@ -67,8 +72,6 @@
     return () => observer.disconnect();
   });
 </script>
-
-<svelte:document onvisibilitychange={() => (updates = appUpdates())} />
 
 {#snippet arrow()}
   <svg class="offline-icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -165,12 +168,18 @@
         Install
       {/if}
     </button>
-  {:else if app.online && updates === 'allow'}
-    <button class="offline-button" type="button" onclick={() => allowAppUpdates()} title="Let this app update itself">
+  {:else if app.online && hasNewerApp() && installsUpdates()}
+    <button
+      class="offline-button"
+      type="button"
+      onclick={update}
+      disabled={updating === 'working'}
+      title={updating === 'failed' ? 'That did not work' : 'Install the newer version of this app. It closes, so open it again after'}
+    >
       {@render arrow()}
-      Auto-update
+      <span role="status">{updating === 'working' ? 'Updating…' : updating === 'failed' ? 'Try again' : 'Update'}</span>
     </button>
-  {:else if app.online && updates === 'newer'}
+  {:else if app.online && hasNewerApp()}
     <a class="offline-button" href={newerAppLink(location)} title="There is a newer version of this app">
       {@render arrow()}
       Update

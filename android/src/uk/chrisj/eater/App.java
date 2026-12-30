@@ -34,16 +34,13 @@ public final class App extends Application {
     static final int LOOK = 2;
     static final int REST = 3;
     static final int TOLD = 4;
-    static final int UPDATE = 5; // the last two jobs look for a later version of the app, the second soon after it was closed
-    static final int SOON = 6;
-    static final int LATER = 7; // the notification that there is one
+    private static final int[] GONE = {5, 6, 7}; // jobs and a notification of the versions that looked for a later one by themselves
     private static final String CHANNEL = "keeping";
     private static final long SPARE = 500_000_000; // bytes left free, near what Android calls a full phone
     private static final long HERE = 10_000_000; // bytes fetched with no more ado while the app is open
     private static final int PATIENCE = 60_000; // ms
     private static final long PAUSE = 5_000; // ms
     private static final long EVERY = 6 * 60 * 60_000L; // ms between looks for a new build with the app closed
-    private static final long CLOSED = 15 * 60_000L; // ms after which nobody is likely to be coming straight back
     private static final long NOTED = 1_000; // ms between saying how far it is
     private static final int PAGE_PATIENCE = 1_200; // ms, as `NAVIGATION_TIMEOUT_MS` in the site's cache-policy.js
 
@@ -125,10 +122,10 @@ public final class App extends Application {
         ask.run();
     }
 
-    /** Looks for a new build of the site, and for a later version of the app, with the app closed. */
+    /** Looks for a new build of the site with the app closed. */
     private void everySoOften() {
-        for (int id : new int[] {LOOK, UPDATE}) {
-            if (jobs().getPendingJob(id) == null) jobs().schedule(job(id).setPeriodic(EVERY).setRequiresBatteryNotLow(true).build());
+        if (jobs().getPendingJob(LOOK) == null) {
+            jobs().schedule(job(LOOK).setPeriodic(EVERY).setRequiresBatteryNotLow(true).build());
         }
     }
 
@@ -190,84 +187,54 @@ public final class App extends Application {
 
     // --- a later version of the app --------------------------------------------
 
-    /** Whether Android lets the app install one with nobody asked. The owner of the phone allows it once. */
-    boolean updates() {
-        return getPackageManager().canRequestPackageInstalls();
-    }
-
     void shown(boolean shown) {
         this.shown = shown;
-        if (shown) jobs().cancel(SOON);
-        else soon();
     }
 
-    /** Looks for one once the app has been closed for a while. */
-    void soon() {
-        jobs().schedule(job(SOON).setMinimumLatency(CLOSED).build());
+    boolean shown() {
+        return shown;
     }
 
-    /** Fetches one, if the site has it, and installs it, unless the app is in use. */
-    void update(Network network) {
-        if (shown || !updating.tryLock()) return;
-        try {
-            Update later = new Update(this);
-            if (!later.take(site(network).get(Update.FILE, new Halt()))) return;
-            if (!running.tryLock()) {
-                soon(); // the map is being fetched, or only looked for
-                return;
-            }
-            try {
-                if (later.install(() -> !shown) != null) notifications().notify(LATER, newer());
-            } finally {
-                running.unlock();
-            }
-        } catch (IOException | RuntimeException none) { // Android throws either
-            Log.i("eater", "no update: " + none); // or no Wi-Fi, or it was refused: it is looked for again
-        } finally {
-            updating.unlock();
-        }
-    }
-
-    /** Installs the one that is here, as somebody has asked for it. `ask` is given Android's own question. */
-    void install(Consumer<Intent> ask) {
+    /** Fetches the site's and installs it, by whatever connection there is. Only ever as somebody has asked for it, and
+     * while they look: Android may put its own questions over whatever else is on the screen. `ask` is given one of them,
+     * and `came` whether it did not fail. It is told nothing if it is installed, which ends this process. */
+    void install(Consumer<Intent> ask, Consumer<Boolean> came) {
         new Thread(() -> {
+            boolean well = false;
             updating.lock();
             try {
                 Update later = new Update(this);
-                if (!later.here()) return;
+                Network network = connectivity().getActiveNetwork();
+                if (network == null) return;
+                if (!later.take(new Site(Built.ORIGIN, PATIENCE, network::openConnection).get(Update.FILE, new Halt()))) return;
                 stop();
                 running.lock();
                 try {
-                    Intent question = later.install(() -> true);
+                    Intent question = later.install(this::shown);
                     if (question != null) ask.accept(question);
+                    well = true;
                 } finally {
                     running.unlock();
                 }
-            } catch (IOException | RuntimeException refused) {
+            } catch (IOException | RuntimeException refused) { // Android throws either
                 Log.w("eater", refused);
             } finally {
                 updating.unlock();
+                came.accept(well);
             }
             if (!notes.getBoolean("kept", false)) later(); // the download that was stopped
         }, "install").start();
     }
 
-    /** This is the later one. A download that was under way goes on, and so does looking for the next. */
+    /** This is the later one. A download that was under way goes on. */
     void updated() {
         new Update(this).drop();
-        notifications().cancel(LATER);
+        for (int id : GONE) {
+            jobs().cancel(id);
+            notifications().cancel(id);
+        }
         everySoOften();
         if (!notes.getBoolean("kept", false)) jobs().schedule(job(REST).build());
-    }
-
-    /** It leads to `install`, by way of the window, as Android asks nothing of somebody who is not looking. */
-    private Notification newer() {
-        Intent install = new Intent(Shell.INSTALL, null, this, Shell.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        return notification("There is a newer version of this app", "Tap to install it.")
-                .setOnlyAlertOnce(true)
-                .setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(this, 0, install, PendingIntent.FLAG_IMMUTABLE))
-                .build();
     }
 
     // --- notifications ---------------------------------------------------------

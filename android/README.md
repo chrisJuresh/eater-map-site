@@ -47,7 +47,7 @@ own, as it is when you build.
 
 ## A change to the app is a new version
 
-Phones update themselves from the site, so whoever changes what goes into the app also sends it there. The owner has
+Phones get the app from the site, so whoever changes what goes into the app also sends it there. The owner has
 asked for that for good. It is part of releasing, for a session on this computer, as the signing key is only here:
 
 1. `python android/build.py --record`. It writes in `made.json` which version this is, one more than the last that was
@@ -61,7 +61,7 @@ asked for that for good. It is part of releasing, for a session on this computer
    (`scripts/android-app.mjs`), so phones get the app and what it needs of the site together. Without step 3, with a
    file made of something else, or with an earlier version than it has, the live site is not built, and stays as it was.
 
-The site offers it at https://eater.chrisj.uk/eater-map.apk. In a browser on Android 14 or later, "Install" has it beside
+The site offers it at https://eater.chrisj.uk/eater-map-android.apk. In a browser on Android 14 or later, "Install" has it beside
 the web app.
 
 Vercel cannot build the app, as it does not have the key, and this repository is public, so neither the file nor the
@@ -70,16 +70,17 @@ leaves it alone.
 
 Anybody can fetch the file, so it may hold nothing private.
 
-## How a phone updates itself
+## How a phone updates it
 
-Version 3 is the first that can. It, or a later one, is installed by hand once: versions 1 and 2 show "Update" at the
-top, which downloads it in the phone's browser. Then "Auto-update" is there, which leads to Android's "Allow from this
-source". That is asked once, and without it Android wants a yes to every version.
+Only when somebody asks it to. "Update" is at the top while the site has a later version than the app, and at no other time.
+From version 5 the app then fetches and installs it there and then, by whatever connection there is, if it is this app, by the
+same key, and later. Android ends the app to do it, so it is opened again by hand. The saved map stays, and `Updated` has a
+download go on. The first time, Android leads to its "Allow from this source". An older one has the phone's browser
+download it, to be installed by hand.
 
-The app looks a quarter of an hour after it was closed, and every six hours. It fetches the file by free Wi-Fi, and only
-installs it if it is this app, by the same key, and later. It waits while the app is on the screen or the map is being
-saved. Android ends the app for a moment to do it. The saved map stays, and `Updated` has a download go on. Where Android wants
-to ask, a notification leads to its question. One that is two versions behind shows "Update" again.
+Nothing looks for a version with the app closed, says there is one, or installs it, and nothing may: version 3 did, and
+Android can put its question about it over whatever somebody is doing. Even where it is allowed, Android may ask. That version
+looks at `/eater-map.apk`, which therefore stays empty: the file is at `APK` in `src/lib/offline/android.js`.
 
 **The signing key is not in the repository.** It is two files, `eater.p12` and `password`, in
 `Documents\Eater Map signing key`. Android takes a later version only if the same key signed it. Without both
@@ -100,9 +101,9 @@ python android/build.py --try https://10.0.2.2:8443 --trust ca.pem --out <scratc
 `tools.ps1 -Emulator` adds a phone to run it on. The street tiles of the online map only come to the real site.
 Worth trying after a change: closing the app in the middle of the download, Wi-Fi off with mobile data on, a
 restart, no connection at all, one that never answers, and a new build while the app is closed
-(`adb shell cmd jobscheduler run -f uk.chrisj.eater 2` looks at once, and job 5 for a later version of the app). "Force stop" in Android's settings ends
+(`adb shell cmd jobscheduler run -f uk.chrisj.eater 2` looks at once). "Force stop" in Android's settings ends
 the downloads until the app is next opened. That is Android's rule for every app.
 
-For an update, build the later one with `--version`, serve it as `eater-map.apk`, close the app, and run job 5. Worth trying:
-the same in the middle of the download, on mobile data, with the app open, a file signed with another key, an older one,
-and without the permission.
+For an update, build the later one with `--version`, put it on the site that is served, and press "Update". Worth trying:
+the same in the middle of the download, on mobile data, a file signed with another key, an older one, without the
+permission, and leaving the app at once.

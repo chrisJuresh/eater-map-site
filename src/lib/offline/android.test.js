@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { allowAppUpdates, androidApp, appUpdates, hasNewerApp, joinAndroidApp, offersAndroidApp, requestAppDownload } from './android.js';
+import { androidApp, hasNewerApp, installAppUpdate, installsUpdates, joinAndroidApp, offersAndroidApp, requestAppDownload } from './android.js';
 
 function page() {
   const theme = { content: '#f2f2f7' };
@@ -62,27 +62,20 @@ describe('a later version of the app', () => {
   });
 });
 
-describe('the updates of the app', () => {
-  const app = (allowed, version = 3) => ({ version: () => version, updates: () => allowed, allow: vi.fn() });
-
-  it('are allowed once, and then nothing is asked', () => {
-    for (const offered of [0, 3, 4]) {
-      expect(appUpdates({ app: app(false), offered })).toBe('allow');
-      expect(appUpdates({ app: app(true), offered })).toBeNull();
+describe('installing it', () => {
+  it('is for the app to do where it can', () => {
+    expect(installsUpdates({ app: { version: () => 3 } })).toBe(false);
+    for (const well of [true, false]) {
+      const window = new EventTarget();
+      const said = { done: vi.fn(), failed: vi.fn() };
+      const app = { version: () => 5, update: vi.fn() };
+      expect(installsUpdates({ app })).toBe(true);
+      installAppUpdate({ app, window, ...said });
+      expect(app.update).toHaveBeenCalledOnce();
+      for (let i = 0; i < 2; i++) window.dispatchEvent(Object.assign(new Event('eaterupdate'), { detail: well }));
+      expect([said.done.mock.calls.length, said.failed.mock.calls.length]).toEqual(well ? [1, 0] : [0, 1]);
     }
-    expect(appUpdates({ app: app(true), offered: 5 })).toBe('newer'); // it missed one
-    const asks = app(false);
-    allowAppUpdates({ app: asks });
-    expect(asks.allow).toHaveBeenCalledOnce();
   });
-
-  it('are fetched by hand in a version that cannot do it', () => {
-    expect(appUpdates({ app: { version: () => 2 }, offered: 3 })).toBe('newer');
-    expect(appUpdates({ app: {}, offered: 3 })).toBe('newer');
-    expect(appUpdates({ app: { version: () => 2 }, offered: 2 })).toBeNull();
-  });
-
-  it('are nothing in a browser', () => expect(appUpdates({ app: null, offered: 3 })).toBeNull());
 });
 
 describe('the offer of the app', () => {
