@@ -107,10 +107,19 @@ for (const { file, out, optional } of wanted) {
 // The Android app, in the version that is made of what is in this repo. Without it the site
 // offers none, but for the live site, which is then not built (scripts/android-app.mjs).
 const app = nameOf(made().version);
-try {
-  const response = await request(`android/${app}`);
-  if (!response.ok) throw new Error(`GitHub API ${response.status}`);
-  await save(response, join(APPS, app));
-} catch (error) {
-  console.warn(`[fetch-data] no ${app} (${error?.message || error}): carrying on without it.`);
+for (let tries = 3; tries; tries--) {
+  let said;
+  try {
+    const response = await request(`android/${app}`);
+    if (response.ok) {
+      await save(response, join(APPS, app));
+      break;
+    }
+    said = `GitHub API ${response.status}`;
+    if (response.status === 404) tries = 1; // it was not sent
+  } catch (error) {
+    said = error?.message || error;
+  }
+  console.warn(`[fetch-data] no ${app} (${said})${tries > 1 ? '' : ': carrying on without it.'}`);
+  if (tries > 1) await new Promise((resolve) => setTimeout(resolve, 5000));
 }

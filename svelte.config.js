@@ -20,7 +20,7 @@ const config = {
         await site.adapt(builder);
         addPreloads();
         await writeOfflineList();
-        addAndroidApp();
+        await addAndroidApp();
       }
     },
     serviceWorker: {

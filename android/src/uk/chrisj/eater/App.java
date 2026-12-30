@@ -221,8 +221,8 @@ public final class App extends Application {
             } finally {
                 running.unlock();
             }
-        } catch (IOException none) {
-            Log.i("eater", "no update: " + none); // or no Wi-Fi, or Android refused it: it is looked for again
+        } catch (IOException | RuntimeException none) { // Android throws either
+            Log.i("eater", "no update: " + none); // or no Wi-Fi, or it was refused: it is looked for again
         } finally {
             updating.unlock();
         }
@@ -243,7 +243,7 @@ public final class App extends Application {
                 } finally {
                     running.unlock();
                 }
-            } catch (IOException refused) {
+            } catch (IOException | RuntimeException refused) {
                 Log.w("eater", refused);
             } finally {
                 updating.unlock();

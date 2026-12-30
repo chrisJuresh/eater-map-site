@@ -11,8 +11,11 @@ public final class Work extends JobService {
         App app = (App) getApplication();
         if (job.getJobId() == App.UPDATE || job.getJobId() == App.SOON) {
             new Thread(() -> {
-                app.update(job.getNetwork());
-                jobFinished(job, false);
+                try {
+                    app.update(job.getNetwork());
+                } finally {
+                    jobFinished(job, false);
+                }
             }, "update").start();
             return true;
         }

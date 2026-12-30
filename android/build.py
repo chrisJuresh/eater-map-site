@@ -48,21 +48,30 @@ def parts() -> str:
     return done.stdout.strip()
 
 
-def sent(version: int) -> bool:
-    """Whether that version is where the site gets it from, and so may be on a phone."""
-    done = subprocess.run(["gh", "api", SITE_GETS, "--jq", ".[].name"], capture_output=True, text=True)
+def ask(*command: str) -> bytes:
+    done = subprocess.run(command, cwd=ROOT, capture_output=True)
     if done.returncode:
-        sys.exit(f"Which versions were sent could not be asked\n{done.stderr}")
-    return f"eater-map-{version}.apk" in done.stdout.split()
+        sys.exit(f"{command[0]} failed\n{done.stderr.decode(errors='replace')}")
+    return done.stdout
+
+
+def mark(version: int, of: str) -> str:
+    """What the site finds in the file, as `madeOf` in scripts/android-app.mjs."""
+    return f"eater-map {version} {of}"
 
 
 def record() -> None:
-    """Phones take nothing but a later version, so once one was sent whatever changes is the next."""
+    """Phones take nothing but a later version than the last that was sent, even to go back on that one."""
     made, now = json.loads(MADE.read_text("utf-8")), parts()
-    if made["parts"] == now:
-        print(f"Nothing has changed since version {made['version']}")
+    names = ask("gh", "api", SITE_GETS, "--jq", ".[].name").decode().split()
+    last = max((int(found[1]) for name in names if (found := re.fullmatch(r"eater-map-(\d+)\.apk", name))), default=0)
+    version = made["version"]
+    if version <= last:
+        file = ask("gh", "api", f"{SITE_GETS}/eater-map-{last}.apk", "-H", "Accept: application/vnd.github.raw")
+        version = last if mark(last, now).encode() in file else last + 1
+    if made == {"version": version, "parts": now}:
+        print(f"Nothing has changed since version {version}")
         return
-    version = made["version"] + sent(made["version"])
     MADE.write_text(json.dumps({"version": version, "parts": now}, indent=2) + "\n", "utf-8", newline="\n")
     print(f"This is version {version}. Phones have it once it is sent and the site is released.")
 
@@ -117,7 +126,7 @@ def build(out: Path, key: Path, password: Path, origin: str, trust: Path | None,
     with zipfile.ZipFile(work / "bare.apk", "a", zipfile.ZIP_DEFLATED) as apk:
         apk.write(work / "classes.dex", "classes.dex")
         # As it is, for the site to find in the file: scripts/android-app.mjs.
-        apk.writestr("parts", of, zipfile.ZIP_STORED)
+        apk.writestr("parts", mark(version, of), zipfile.ZIP_STORED)
     run(tools / "zipalign", "-f", 4, work / "bare.apk", work / "aligned.apk")
     run(TOOLS / "jdk/bin/java", "-jar", tools / "lib/apksigner.jar", "sign", "--ks", key, "--ks-key-alias", ALIAS,
         "--ks-pass", f"file:{password}", "--v4-signing-enabled", "false", "--out", work / "signed.apk", work / "aligned.apk")
@@ -160,6 +169,11 @@ def main(argv: list[str] | None = None) -> int:
     if made["parts"] != now and not args.trust:
         sys.exit("The app has changed: --record that first")
     version = args.version or made["version"]
+    if args.send:
+        # Or two that were made apart could be the same version.
+        ask("git", "fetch", "-q", "origin", "development")
+        if json.loads(ask("git", "show", "origin/development:android/made.json")) != made:
+            sys.exit("Land it first: `development` has another version of the app")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     # Nobody's phone gets one of those to try.
     key, password = signing_key(args.key or (args.out.parent / "try-key" if args.trust else KEY))

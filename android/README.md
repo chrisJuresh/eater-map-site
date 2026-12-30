@@ -51,15 +51,15 @@ Phones update themselves from the site, so whoever changes what goes into the ap
 asked for that for good. It is part of releasing, for a session on this computer, as the signing key is only here:
 
 1. `python android/build.py --record`. It writes in `made.json` which version this is, one more than the last that was
-   sent, and what it is made of. Until then the tests and every build of the site fail. What goes into the app is
+   sent, and what it is made of. Going back on a change is a new version too: revert it, then record. Until then the tests and every build of the site fail. What goes into the app is
    the manifest, `src`, `res`, `build.py` and the site's icon.
 2. Try it (below), and land it. The development site offers no app until the next step.
-3. `python android/build.py --send`, from an up-to-date checkout. That builds and signs it and puts
+3. `python android/build.py --send`, once it is in `development`. That builds and signs it and puts
    `eater-map-<version>.apk` in the private data repository, under `android/`. It needs `gh` signed in as the owner.
    A version that is there already is refused.
 4. Release the site. Its build fetches that version (`scripts/fetch-data.mjs`) and puts it on the site
-   (`scripts/android-app.mjs`), so phones get the app and what it needs of the site together. Without step 3, or with a
-   file made of something else, the live site is not built, and stays as it was.
+   (`scripts/android-app.mjs`), so phones get the app and what it needs of the site together. Without step 3, with a
+   file made of something else, or with an earlier version than it has, the live site is not built, and stays as it was.
 
 The site offers it at https://eater.chrisj.uk/eater-map.apk. In a browser on Android 14 or later, "Install" has it beside
 the web app.
@@ -79,7 +79,7 @@ source". That is asked once, and without it Android wants a yes to every version
 The app looks a quarter of an hour after it was closed, and every six hours. It fetches the file by free Wi-Fi, and only
 installs it if it is this app, by the same key, and later. It waits while the app is on the screen or the map is being
 saved. Android ends the app for a moment to do it. The saved map stays, and `Updated` has a download go on. Where Android wants
-to ask, a notification leads to its question.
+to ask, a notification leads to its question. One that is two versions behind shows "Update" again.
 
 **The signing key is not in the repository.** It is two files, `eater.p12` and `password`, in
 `Documents\Eater Map signing key`. Android takes a later version only if the same key signed it. Without both
@@ -87,6 +87,8 @@ files the app has to be removed first, and it downloads the map again. If there 
 new key.
 
 ## Trying it
+
+A version that crashes as it starts cannot update itself again, so try each as an update of the last one before it is sent.
 
 Serve a build over https with a certificate of your own, and build an app that believes it, which gets a
 throwaway key:

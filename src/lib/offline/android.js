@@ -34,9 +34,10 @@ export function hasNewerApp({ app = androidApp, offered = OFFERED } = {}) {
 }
 
 /** What there is to tap in the app for its updates: 'allow', for it to install them itself, which Android wants
- * allowed once, or 'newer', where it is too old for that. In one that does it all by itself, null. */
+ * allowed once, or 'newer', where it is too old for that, or missed one and so seems not to manage. */
 export function appUpdates({ app = androidApp, offered = OFFERED } = {}) {
-  if (app?.updates) return app.updates() ? null : 'allow';
+  if (app?.updates && !app.updates()) return 'allow';
+  if (app?.updates) return offered > app.version() + 1 ? 'newer' : null;
   return hasNewerApp({ app, offered }) ? 'newer' : null;
 }
 

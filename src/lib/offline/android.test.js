@@ -70,6 +70,7 @@ describe('the updates of the app', () => {
       expect(appUpdates({ app: app(false), offered })).toBe('allow');
       expect(appUpdates({ app: app(true), offered })).toBeNull();
     }
+    expect(appUpdates({ app: app(true), offered: 5 })).toBe('newer'); // it missed one
     const asks = app(false);
     allowAppUpdates({ app: asks });
     expect(asks.allow).toHaveBeenCalledOnce();
