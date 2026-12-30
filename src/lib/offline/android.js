@@ -33,12 +33,21 @@ export function hasNewerApp({ app = androidApp, offered = OFFERED } = {}) {
   return Boolean(app) && offered > (app.version?.() ?? 1);
 }
 
-/** What there is to tap in the app for its updates: 'allow', for it to install them itself, which Android wants
- * allowed once, or 'newer', where it is too old for that, or missed one and so seems not to manage. */
+/** What there is to tap in the app for its updates: 'newer', while the site has a later version, or 'allow', for it to
+ * install the next ones itself, which Android wants allowed once. */
 export function appUpdates({ app = androidApp, offered = OFFERED } = {}) {
-  if (app?.updates && !app.updates()) return 'allow';
-  if (app?.updates) return offered > app.version() + 1 ? 'newer' : null;
-  return hasNewerApp({ app, offered }) ? 'newer' : null;
+  if (hasNewerApp({ app, offered })) return 'newer';
+  return app?.updates && !app.updates() ? 'allow' : null;
+}
+
+/** Whether the app installs a later version itself when asked, as it does from version 4. An older one needs `newerAppLink`. */
+export const installsUpdates = ({ app = androidApp } = {}) => Boolean(app?.update);
+
+/** Has it do that, and tells `failed` if it did not work. Where it did, the app is ended, and where Android asks first,
+ * that is on the screen. Either way `done` is told, unless there is no more page. */
+export function installAppUpdate({ app = androidApp, window = globalThis, done, failed }) {
+  window.addEventListener('eaterupdate', ({ detail }) => (detail ? done() : failed()), { once: true });
+  app.update();
 }
 
 /** Opens Android's page on which that is allowed. */

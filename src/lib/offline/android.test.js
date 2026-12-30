@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { allowAppUpdates, androidApp, appUpdates, hasNewerApp, joinAndroidApp, offersAndroidApp, requestAppDownload } from './android.js';
+import { allowAppUpdates, androidApp, appUpdates, hasNewerApp, installAppUpdate, installsUpdates, joinAndroidApp, offersAndroidApp, requestAppDownload } from './android.js';
 
 function page() {
   const theme = { content: '#f2f2f7' };
@@ -65,12 +65,30 @@ describe('a later version of the app', () => {
 describe('the updates of the app', () => {
   const app = (allowed, version = 3) => ({ version: () => version, updates: () => allowed, allow: vi.fn() });
 
+  it('are there to tap while there is one, and at no other time', () => {
+    for (const allowed of [true, false]) expect(appUpdates({ app: app(allowed), offered: 4 })).toBe('newer');
+    for (const offered of [0, 2, 3]) expect(appUpdates({ app: app(true), offered })).toBeNull();
+  });
+
+  it('are installed by the app where it can', () => {
+    expect(installsUpdates({ app: app(true) })).toBe(false);
+    for (const asks of [true, false]) {
+      const window = new EventTarget();
+      const said = { done: vi.fn(), failed: vi.fn() };
+      const able = { ...app(true, 4), update: vi.fn() };
+      expect(installsUpdates({ app: able })).toBe(true);
+      installAppUpdate({ app: able, window, ...said });
+      expect(able.update).toHaveBeenCalledOnce();
+      for (let i = 0; i < 2; i++) window.dispatchEvent(Object.assign(new Event('eaterupdate'), { detail: asks }));
+      expect([said.done.mock.calls.length, said.failed.mock.calls.length]).toEqual(asks ? [1, 0] : [0, 1]);
+    }
+  });
+
   it('are allowed once, and then nothing is asked', () => {
-    for (const offered of [0, 3, 4]) {
+    for (const offered of [0, 3]) {
       expect(appUpdates({ app: app(false), offered })).toBe('allow');
       expect(appUpdates({ app: app(true), offered })).toBeNull();
     }
-    expect(appUpdates({ app: app(true), offered: 5 })).toBe('newer'); // it missed one
     const asks = app(false);
     allowAppUpdates({ app: asks });
     expect(asks.allow).toHaveBeenCalledOnce();

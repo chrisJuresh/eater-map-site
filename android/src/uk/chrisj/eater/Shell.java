@@ -104,19 +104,24 @@ public final class Shell extends Activity {
         web.setWebChromeClient(new Chrome());
         web.setWebViewClient(new Client());
         if (saved == null || web.restoreState(saved) == null) web.loadUrl(Built.ORIGIN + "/");
-        if (saved == null) install(getIntent());
+        if (saved == null) asked(getIntent());
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        install(intent);
+        asked(intent);
     }
 
-    private void install(Intent intent) {
-        if (!INSTALL.equals(intent.getAction())) return;
-        app.install(question -> runOnUiThread(() -> {
+    private void asked(Intent intent) {
+        if (INSTALL.equals(intent.getAction())) install(false);
+    }
+
+    private void install(boolean fetch) {
+        app.install(fetch, question -> runOnUiThread(() -> {
             if (!isDestroyed()) startActivity(question);
+        }), came -> runOnUiThread(() -> {
+            if (!isDestroyed()) web.evaluateJavascript("dispatchEvent(new CustomEvent('eaterupdate', { detail: " + came + " }))", null);
         }));
     }
 
@@ -366,6 +371,13 @@ public final class Shell extends Activity {
         @JavascriptInterface
         public boolean updates() {
             return app.updates();
+        }
+
+        /** Fetches the later version there is and installs it, now. `eaterupdate` says if that ended with this one still
+         * here: true is that Android asks about it, and false that it did not work. */
+        @JavascriptInterface
+        public void update() {
+            install(true);
         }
 
         /** Android's own page, on which that is allowed. */
