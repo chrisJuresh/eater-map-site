@@ -276,6 +276,8 @@ describe('isAllowedRuntimeCache', () => {
     expect(isAllowedRuntimeCache('/_app/immutable/assets/places.DzNrxCAS.json')).toBe(true);
     expect(isAllowedRuntimeCache('/_app/immutable/chunks/x.js')).toBe(true);
     expect(isAllowedRuntimeCache('/some/tracking/beacon')).toBe(false);
+    // Saved at install, so this would only be a second copy, for an address with `?2`.
+    expect(isAllowedRuntimeCache('/icons/icon-192.png')).toBe(false);
     expect(isAllowedRuntimeCache('/search?q=whatever')).toBe(false);
   });
 });
