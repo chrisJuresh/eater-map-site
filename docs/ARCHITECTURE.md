@@ -475,10 +475,10 @@ src/
   Navigations are **network-first** with a bounded wait (instant from cache when
   the device reports offline); hashed assets are cache-first. pmtiles Range
   requests are sliced from the cached copy, or passed to the server until there is one.
-- **The Android app to download** (`/eater-map.apk`): built and signed on the owner's
+- **The Android app to download** (`/eater-map-android.apk`): built and signed on the owner's
   computer, kept in the private data repo, and added to the site after the build
   (`scripts/android-app.mjs`), so it is in nobody's offline copy. `offersAndroidApp`
-  decides who sees it in `InstallHelp`. It updates itself from there. Whatever changes the app needs a new
+  decides who sees it in `InstallHelp`. It is updated from there when somebody presses "Update", and never by itself. Whatever changes the app needs a new
   version sent before a release, or the build fails: `android/README.md`.
 - **Updates**: `src/lib/offline/client.js` is the single registration owner
   (SvelteKit's automatic registration is off — see `svelte.config.js`). It
