@@ -78,6 +78,25 @@ it('counts towards the size that the build wrote down, not the one the server le
   expect(said.at(-1)).toMatchObject({ type: 'precache-done', loaded: 20, total: 20 });
 });
 
+it('goes on with a slow download without one request from the page lasting 5 minutes', async () => {
+  vi.useFakeTimers();
+  try {
+    let arrive;
+    const slow = new Promise((resolve) => (arrive = resolve));
+    await wake(async (path) => (await slow, file(path)));
+    let held = true;
+    download().then(() => (held = false));
+    await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+    expect(held).toBe(false);
+    const next = download();
+    arrive();
+    await next;
+    expect(said.at(-1).type).toBe('precache-done');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('counts what is saved already', async () => {
   stores.set('eater-pack-1', new Map([['/basemap/fonts/Noto%20Sans/0-255.pbf', 'the glyph']]));
   const never = new Promise(() => {});
