@@ -2,18 +2,18 @@
   "integrationBranch": "development",
   "guard": {
     "source": "https://github.com/chrisJuresh/skills worktree-per-change/scripts/worktree_guard.py",
-    "syncedFrom": "6c458757600a7cfc5798a4c0014b957e35bfc0e6",
-    "sha256": "db751b944a0599f889029f71519a37ba7229f6447ab4dd4dbf2bbe4f6fec773c"
+    "syncedFrom": "610dcf94b968c7ac44fa35d59648c7bc9307ef20",
+    "sha256": "6aa191b3b13b29508b4dc340bfb7f73c397408d3d967c5a545ff1948a414eb24"
   },
   "sessionOwnership": true,
   "owner": {
     "source": "https://github.com/chrisJuresh/skills worktree-per-change/scripts/worktree_owner.py",
-    "syncedFrom": "6c458757600a7cfc5798a4c0014b957e35bfc0e6",
-    "sha256": "3c577a7a3ebbbf2ed912260b339d49679bdc0ec425e2cf39821b3324b84c0c6b"
+    "syncedFrom": "610dcf94b968c7ac44fa35d59648c7bc9307ef20",
+    "sha256": "0219fcb83d0b9f68097009d55f71886168bc3f7ac30d7089b8ee66d114b8ee0d"
   },
   "land": {
     "source": "https://github.com/chrisJuresh/skills worktree-per-change/scripts/land.py",
-    "syncedFrom": "6c458757600a7cfc5798a4c0014b957e35bfc0e6",
-    "sha256": "dc4d18a0a60fbc4c174ee73908665bddb87b9fd70d79c78a828ab134fdb5e553"
+    "syncedFrom": "610dcf94b968c7ac44fa35d59648c7bc9307ef20",
+    "sha256": "4ce5a3b93ff29d4950d7c9b3830ec117e963b4f90d69ff386c14819b93c3f69f"
   }
 }
